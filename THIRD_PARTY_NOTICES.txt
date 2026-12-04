@@ -1,0 +1,34 @@
+THIRD-PARTY SOFTWARE NOTICES AND INFORMATION
+
+NetCompass (MIT License) distributes or depends upon the following open-source
+components in source or frozen executable builds:
+
+1. Python Standard Library & Runtime
+   - License: Python Software Foundation License Version 2 (PSF-2.0)
+   - Website: https://www.python.org/
+
+2. httpx
+   - Copyright (c) 2019-present Encode OSS Ltd.
+   - License: BSD 3-Clause License
+   - Repository: https://github.com/encode/httpx
+
+3. httpcore / h11 / anyio / sniffio / idna (transitive dependencies of httpx)
+   - Licenses: BSD-3-Clause / MIT
+   - Repositories: https://github.com/encode/httpcore, https://github.com/python-hyper/h11
+
+4. certifi (Mozilla Root Certificates bundle via httpx)
+   - License: Mozilla Public License 2.0 (MPL-2.0)
+   - Repository: https://github.com/certifi/python-certifi
+
+5. PyYAML (YAML parser for proxy client configs)
+   - Copyright (c) 2017-2021 Ingy döt Net, (c) 2006-2016 Kirill Simonov
+   - License: MIT License
+   - Repository: https://github.com/yaml/pyyaml
+
+6. socksio (optional SOCKS5 transport dependency via httpx[socks])
+   - License: BSD 3-Clause License
+   - Repository: https://github.com/sethmlarson/socksio
+
+7. PyInstaller (used exclusively in CI to package portable Windows .exe releases)
+   - License: GPL-2.0-or-later WITH Bootloader-exception
+   - Repository: https://github.com/pyinstaller/pyinstaller

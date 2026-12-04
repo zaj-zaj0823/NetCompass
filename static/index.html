@@ -1,0 +1,657 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="ink">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="wnd-csrf" content="__WND_CSRF_TOKEN__" />
+  <title>NetCompass · 网罗盘 — Windows 网络体检与智能修复工作台</title>
+  <link rel="icon" href="/static/netcompass.ico" type="image/x-icon" />
+  <script src="/static/theme-init.js"></script>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+<canvas id="bgCanvas"></canvas>
+<div class="ambient-vignette"></div>
+
+<div class="shell">
+  <aside>
+    <div class="brand"><img src="/static/netcompass-logo.png" alt="NetCompass" class="brand-logo" /><span>NetCompass <span class="brand-cn">· 网罗盘</span></span></div>
+    <div class="brand-sub">大白话网络体检 · 一键安全排障</div>
+    <button type="button" class="nav-btn active" data-act="switch-tab" data-arg="overview"><span>1. 一键网络体检 <span id="navBadge"></span></span><span class="nav-kbd">Alt+1</span></button>
+    <button type="button" class="nav-btn" data-act="switch-tab" data-arg="apps"><span>2. 想测哪些软件</span><span class="nav-kbd">Alt+2</span></button>
+    <button type="button" class="nav-btn" data-act="switch-tab" data-arg="repair"><span>3. 一键安全修复</span><span class="nav-kbd">Alt+3</span></button>
+    <button type="button" class="nav-btn" data-act="switch-tab" data-arg="ai"><span>4. AI 大白话问诊</span><span class="nav-kbd">Alt+4</span></button>
+    <div style="margin-top:auto; padding:12px 10px 0;" class="muted">
+      <div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-bottom:8px;">
+        <button type="button" id="btnThemeToggle" class="small secondary" data-act="toggle-theme">🌙 切换玄墨夜色</button>
+        <button type="button" id="btnShortcutHelp" class="small secondary btn-with-svg" data-act="open-shortcuts" title="查看快捷键与隐藏互动 (按 ? 键快速打开)">
+          <svg class="btn-ico-svg" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="2" y="5" width="20" height="14" rx="2.5"></rect>
+            <path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 13h.01M10 13h.01M14 13h.01M18 13h.01M8 16h8"></path>
+          </svg>
+          <span>快捷键</span>
+        </button>
+      </div>
+      <div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-bottom:6px;">
+        <span class="badge b-mono" id="sidePortBadge" style="cursor:pointer;" data-act="switch-tab" data-arg="repair">网站端口: --</span>
+        <span class="badge b-mono" id="sideVersionBadge">v0.1.0</span>
+      </div>
+      <div>只看不乱改 · 改前必备份</div>
+      <div>个人 Key 绝不存硬盘</div>
+      <div class="author-signet" title="作者署名：召剑3280">
+        <span class="seal-mark" aria-hidden="true">召剑</span>
+        <span class="seal-text">署名 · <strong>召剑3280</strong></span>
+      </div>
+    </div>
+  </aside>
+
+  <main>
+    <!-- Tab 1: Overview -->
+    <section id="tab-overview" class="tab-pane active">
+      <div class="topbar">
+        <div>
+          <h2>你的电脑网络体检中心</h2>
+          <div class="muted" id="checkedMeta">不用懂专业术语，点一下“开始体检”，马上看出哪个软件连不上、为什么连不上</div>
+        </div>
+        <div class="btn-group topbar-actions">
+          <label class="mode-switch" title="开启后显示 WinINet / DNS / 抖动丢包等底层参数">
+            <input type="checkbox" id="geekToggle" data-change="toggle-geek" />
+            <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
+            <span>极客技术详情</span>
+          </label>
+          <span class="topbar-divider" aria-hidden="true"></span>
+          <button type="button" id="btnScan" data-act="run-scan" data-arg="0">开始一键体检</button>
+          <button type="button" id="btnDeepScan" class="secondary" data-act="run-scan" data-arg="1">深度测速 + DNS检查</button>
+          <div class="btn-cluster">
+            <button type="button" id="btnExportPoster" class="secondary" title="在本地浏览器生成脱敏后的高清体检战绩海报 PNG（支持一键发群/小红书/抖音）" data-act="export-poster">📸 战绩海报 PNG</button>
+            <button type="button" class="secondary" data-act="copy-share-card">复制微信/QQ求助卡</button>
+            <button type="button" class="secondary" data-act="copy-issue-md">📋 GitHub匿名摘要</button>
+            <button type="button" id="btnExportReport" class="secondary" title="导出的文件顶部是大白话精简版，下方附带专业详细版与完整数据" data-act="export-report">导出体检单</button>
+            <button type="button" id="btnExportJson" class="secondary" title="导出脱敏后的结构化 JSON 体检数据" data-act="export-json">导出 JSON</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="overviewOutcomeBanner" class="repair-outcome-banner" style="display:none;"></div>
+
+      <div class="card hero-card" id="summaryHero">
+        <div class="hero-main-wrap">
+          <div id="heroScoreRing" class="hero-score-ring" aria-label="综合网络健康评分">
+            <svg viewBox="0 0 80 80" width="76" height="76">
+              <circle class="ring-track" cx="40" cy="40" r="33" />
+              <circle class="ring-fill" id="heroScoreCircle" cx="40" cy="40" r="33" stroke-dasharray="207.3" stroke-dashoffset="207.3" />
+            </svg>
+            <div class="hero-score-text">
+              <strong id="heroScoreNum">--</strong>
+              <span id="heroScoreGrade">评分</span>
+            </div>
+          </div>
+          <div style="min-width:0; flex:1;">
+            <div class="hero-title" id="heroTitle">正在帮你检查电脑网络状态...</div>
+            <div class="hero-desc" id="heroDesc">首次打开会自动测试当前选中的游戏与常用软件，通常需要 2~4 秒。</div>
+            <div id="heroDimScores" class="hero-dim-scores"></div>
+            <div id="discoveredPortsBar" class="discovered-ports-bar" style="display:none;"></div>
+            <div id="scanDeltaBadge" style="margin-top:6px;"></div>
+            <div id="layer0BaseLine" class="muted" style="margin-top:4px;"></div>
+            <div id="scanHistoryStrip" class="scan-history-strip" style="display:none;"></div>
+          </div>
+        </div>
+        <div class="btn-group" id="heroActions">
+          <button type="button" class="secondary" data-act="switch-tab" data-arg="ai">让 AI 用大白话分析 →</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px;">
+          <strong>遇到报错或网络不顺？用大白话描述现象、粘贴报错或传截图，立刻结合本机体检定位</strong>
+          <span class="muted">支持自然语言症状 / 浏览器 / AI Agent / Git / pip / Steam / 游戏商店</span>
+        </div>
+        <div style="display:flex; flex-wrap:wrap; gap:8px;">
+          <input id="errMatcherInput" style="flex:1; min-width:260px;" data-enter="run-error-match" placeholder="例如：Steam 商店黑屏、退出梯子后断网、git 10054 或 ERR_PROXY_CONNECTION_FAILED" />
+          <button type="button" class="secondary" data-act="run-error-match">智能定位原因</button>
+          <input type="file" id="errScreenshotFile" accept="image/png,image/jpeg,image/webp" style="display:none;" data-change="screenshot-file" />
+          <button type="button" id="btnPickScreenshot" class="secondary" data-act="click-target" data-arg="errScreenshotFile">📷 上传 / Ctrl+V 报错截图</button>
+        </div>
+        <div id="shotPreviewBar" class="shot-preview-bar" style="display:none;"></div>
+        <div id="errMatcherResult" style="margin-top:8px;"></div>
+      </div>
+
+      <div class="card" id="topoCard">
+        <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px;">
+          <div style="display:flex; align-items:center; gap:8px;">
+            <strong>实时流量链路拓扑图（一眼看出哪一环卡住了）</strong>
+            <span id="topoStageBadge" class="badge b-mono">准备扫描</span>
+          </div>
+          <span class="muted">绿色=畅通 · 黄色=绕路/待优化 · 红色=死端口/阻断</span>
+        </div>
+        <svg id="topoSvg" class="topo-svg" viewBox="0 0 960 165"></svg>
+      </div>
+
+      <div class="card">
+        <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px;">
+          <strong>你想检查哪些软件 / 游戏？（点一下即可开关）</strong>
+          <div class="preset-pills" style="margin:0;">
+            <button type="button" class="pill" data-act="quick-scenario" data-arg="game">🎮 只查游戏 (Steam/Epic)</button>
+            <button type="button" class="pill" data-act="quick-scenario" data-arg="agents">🤖 查海外 AI Agent</button>
+            <button type="button" class="pill" data-act="quick-scenario" data-arg="dev">💻 查学习开发与 AI</button>
+            <button type="button" class="pill" data-act="quick-scenario" data-arg="all">🔍 全部开启</button>
+            <button type="button" class="pill" data-act="reset-apps" title="恢复为开源版初始推荐默认勾选状态">↺ 恢复默认选项</button>
+          </div>
+        </div>
+        <div id="quickAppChips" class="app-chips"></div>
+        <details class="url-guide-box" style="margin-top:12px; margin-bottom:0;">
+          <summary>🔧 怀疑端口填错或节点挂了？展开「临时对比其它端口」（不改系统设置）</summary>
+          <div style="display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-top:8px;">
+            <input id="customPortInput" type="number" min="1024" max="65535" data-enter="run-scan-fast" placeholder="端口号如 10808" style="width:140px; padding:5px 9px;" />
+            <button type="button" class="pill" data-act="test-custom-port" data-arg="7890">7890</button>
+            <button type="button" class="pill" data-act="test-custom-port" data-arg="7897">7897</button>
+            <button type="button" class="pill" data-act="test-custom-port" data-arg="10808">10808 (v2rayN)</button>
+            <button type="button" class="pill" data-act="test-custom-port" data-arg="2080">2080 (NekoBox)</button>
+            <button type="button" class="small secondary" data-act="run-scan" data-arg="0">对比测速</button>
+            <button type="button" class="small secondary" data-act="clear-custom-port">清除对比</button>
+          </div>
+        </details>
+      </div>
+
+      <div class="grid-4" id="kpiGrid">
+        <div class="card">
+          <div class="kpi-label">浏览器与游戏登录开关</div>
+          <div class="kpi-val" id="kWininet">--</div>
+          <div class="muted" id="kPort">--</div>
+          <div class="kpi-actions" id="kWininetActions">
+            <button type="button" id="btnSwitchSysPort" class="ep-mini-btn secondary" data-act="open-switch-port" title="查看本机存活代理端口或手动指定端口，改前自动备份">⇄ 一键切换端口</button>
+          </div>
+          <div class="kpi-tech" id="tWininet">Layer 1 · WinINet</div>
+        </div>
+        <div class="card">
+          <div class="kpi-label">系统后台与更新通道</div>
+          <div class="kpi-val" id="kWinhttp">--</div>
+          <div class="muted" id="kWinhttpSub">--</div>
+          <div class="kpi-tech" id="tWinhttp">Layer 2 · WinHTTP</div>
+        </div>
+        <div class="card">
+          <div class="kpi-label">编程工具/命令行通道</div>
+          <div class="kpi-val" id="kEnv">--</div>
+          <div class="muted" id="kEnvSub">--</div>
+          <div class="kpi-tech" id="tEnv">Layer 3 · Env Proxy</div>
+        </div>
+        <div class="card">
+          <div class="kpi-label">虚拟加速网卡与网址映射</div>
+          <div class="kpi-val" id="kTun">--</div>
+          <div class="muted" id="kHosts">--</div>
+          <div class="kpi-tech" id="tTun">Layer 4 · TUN & Hosts</div>
+        </div>
+      </div>
+
+      <div class="card" id="issuesCard">
+        <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px;">
+          <strong>体检发现的问题与处理建议</strong>
+          <div id="clientCfgBox" class="muted"></div>
+        </div>
+        <div id="issuesBox" class="muted" style="margin-top:8px;">正在检测...</div>
+      </div>
+
+      <div class="card" id="endpointsCard">
+        <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px; margin-bottom:4px;">
+          <strong>各个软件 / 网站实测情况</strong>
+          <span class="muted" id="epFilterCount" style="font-size:12px;"></span>
+        </div>
+        <div class="muted" style="margin-bottom:8px;">同时实测直连与代理 TTFB 首包响应（单次失败会自动二次复核），明确区分「稳定畅通(绿)」「偶发抖动/高延迟(黄)」「确认不可达(红)」</div>
+        <div class="ep-filter-bar" id="epFilterBar">
+          <div class="preset-pills" style="margin:0;">
+            <button type="button" class="pill active" data-act="filter-ep" data-arg="all">全部</button>
+            <button type="button" class="pill" data-act="filter-ep" data-arg="issues">仅看异常</button>
+            <button type="button" class="pill" data-act="filter-ep" data-arg="proxy">代理通道</button>
+            <button type="button" class="pill" data-act="filter-ep" data-arg="direct">直连通道</button>
+          </div>
+          <input id="epFilterInput" class="ep-filter-input" data-input="filter-ep" placeholder="按软件名或域名筛选..." />
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>软件分类</th>
+                <th>测试项目</th>
+                <th>大白话结论</th>
+                <th>当前走哪条路</th>
+                <th class="tech-only">技术实测详情 (DNS / 抖动 / 丢包)</th>
+              </tr>
+            </thead>
+            <tbody id="epBody"></tbody>
+          </table>
+        </div>
+        <details class="url-guide-box" style="margin-top:12px; margin-bottom:0;">
+          <summary>🔍 高级只读追踪：查看单个软件进程当前是否走代理端口（免管理员）</summary>
+          <div style="display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-top:8px;">
+            <input id="procTraceInput" data-enter="trace-process" placeholder="进程名如 steam / git / node / python" style="width:230px; padding:6px 10px;" />
+            <button type="button" id="btnTraceProc" class="small secondary" data-act="trace-process">只读追踪连接</button>
+          </div>
+          <div id="procTraceResult" style="margin-top:8px;"></div>
+        </details>
+        <details class="url-guide-box" id="sysDetailInspector" style="margin-top:8px; margin-bottom:0;">
+          <summary>📋 只读透视：完整系统直连白名单（ProxyOverride）、物理网卡 / DNS 与 Hosts 明细</summary>
+          <div id="sysDetailBody" class="muted" style="margin-top:8px;">完成体检后自动加载底层明细...</div>
+        </details>
+      </div>
+    </section>
+
+    <!-- Tab 2: App Adapters -->
+    <section id="tab-apps" class="tab-pane">
+      <div class="topbar">
+        <div>
+          <h2>多软件适配中心</h2>
+          <div class="muted">想测什么就勾什么；可以直接把桌面软件图标拖进来自动识别归类，或在下方手动添加</div>
+        </div>
+        <button type="button" data-act="back-and-scan">返回并立即体检</button>
+      </div>
+
+      <div class="card">
+        <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px;">
+          <strong>拖入桌面图标或输入软件名，自动识别归类与分流规则</strong>
+          <span class="badge b-ok">零后台扫描 · 仅读纯文件名</span>
+        </div>
+        <div class="muted" style="margin-bottom:10px;">
+          把桌面上的快捷方式（<code>.lnk</code> / <code>.exe</code>）拖到下方虚线框，或直接输入软件名称（如 Cursor、Discord、Telegram、Notion）。工具不扫描电脑已装软件，也不读取文件内部路径。
+        </div>
+        <input type="file" id="appDropFileInput" accept=".lnk,.exe,.url,.appref-ms,.desktop" style="display:none;" data-change="app-drop-file" />
+        <div id="appDropZone" class="app-dropzone" tabindex="0" data-act="click-target" data-arg="appDropFileInput" data-enter="click-target:appDropFileInput">
+          <div class="app-dropzone-title">🧲 把桌面应用快捷方式（.lnk / .exe）拖到这里，或点击选择图标文件</div>
+          <div class="muted">仅提取文件名进行离线模板匹配（例如 <code>Cursor - 快捷方式.lnk</code> → 自动识别为 AI Agent）</div>
+        </div>
+        <div style="display:flex; flex-wrap:wrap; gap:8px; margin-top:10px;">
+          <input id="appQuickQueryInput" style="flex:1; min-width:220px;" data-enter="recognize-app" placeholder="也可以直接输入软件名：例如 Cursor / Claude / Discord / Telegram / Notion / Docker" />
+          <button type="button" id="btnRecognizeApp" class="secondary" data-act="recognize-app">智能识别并归类</button>
+        </div>
+        <div class="preset-pills" style="margin-top:8px;">
+          <span class="muted" style="align-self:center;">常见试试：</span>
+          <button type="button" class="pill" data-act="recognize-app" data-arg="Cursor">Cursor</button>
+          <button type="button" class="pill" data-act="recognize-app" data-arg="Claude">Claude</button>
+          <button type="button" class="pill" data-act="recognize-app" data-arg="Discord">Discord</button>
+          <button type="button" class="pill" data-act="recognize-app" data-arg="Telegram">Telegram</button>
+          <button type="button" class="pill" data-act="recognize-app" data-arg="Notion">Notion</button>
+          <button type="button" class="pill" data-act="recognize-app" data-arg="Docker">Docker</button>
+        </div>
+        <div id="appRecognizeResult" style="margin-top:10px;"></div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card" id="customAppFormCard">
+          <strong id="customAppFormTitle">添加你想测的新软件 / 网站</strong>
+          <div class="muted" style="margin-bottom:12px;">填好名字后，可以直接让 AI 查官网预览、从代理日志粘贴抽域名，或手动填入 1 个测试网址</div>
+          <div id="editAppModeBanner" class="edit-app-banner" style="display:none;">
+            <span id="editAppModeText">正在编辑自定义软件</span>
+            <button type="button" class="small secondary" data-act="cancel-edit-app">取消编辑</button>
+          </div>
+          <label class="field"><span>软件或网站名称 *</span><input id="newAppName" placeholder="比如：B站 / Notion / 原神官网" /></label>
+          <div class="btn-group" style="margin:-4px 0 10px;">
+            <button type="button" id="btnAiLookupApp" class="small secondary" data-act="ai-lookup-app">🤖 用我的 AI 查官网与域名（填表预览）</button>
+            <button type="button" class="small secondary" data-act="browser-search-app">🌐 去浏览器搜官网</button>
+          </div>
+          <div id="aiLookupDraftBanner" style="display:none; margin-bottom:10px;"></div>
+          <label class="field"><span>分类标签</span><input id="newAppCat" value="自定义" /></label>
+          <label class="field"><span>要测试的网址 *</span><input id="newAppUrl" placeholder="比如：https://www.notion.so/" /></label>
+          <div class="btn-group" style="margin:-4px 0 10px;">
+            <button type="button" id="btnProbeNewUrl" class="small secondary" data-act="probe-new-url">⚡ 先测这个网址通不通</button>
+          </div>
+          <div id="newUrlProbeOut" style="display:none; margin-bottom:10px;"></div>
+          <details id="urlExtractGuideDetails" class="url-guide-box">
+            <summary>❓ 不知道软件网址怎么填？点我看 3 步提取方法 &amp; 日志粘贴一键抽域名</summary>
+            <div class="muted" style="margin-top:8px; line-height:1.65;">
+              <div><strong>方法 1（最准 · 推荐）：</strong>打开你正在用的代理软件（CuteCloud / FlClash / Clash Verge / v2rayN）→ 点「<strong>连接 (Connections)</strong>」或「<strong>日志 (Logs)</strong>」→ 搜索你的软件进程名（如 <code>xxx.exe</code>），随便复制一行连接记录或报错原文。</div>
+              <div style="margin-top:4px;"><strong>方法 2（无代理时）：</strong>打开软件「关于 / 官网」查看网址；或按 <code>Win+R</code> 输入 <code>resmon</code> →「网络」查看 TCP 连接。</div>
+              <div style="margin-top:6px;"><strong>方法 3（粘贴自动清洗提取）：</strong>把刚才复制的一整行日志、报错或网页文字粘到下面，工具会在本地自动过滤本机 IP 与杂音，抽出干净的测试网址：</div>
+            </div>
+            <textarea id="rawLogExtractInput" rows="2" style="margin-top:6px;" placeholder="例如：[TCP] MyApp.exe --> api.example.com:443 match Proxy 或直接粘贴一段报错原文..."></textarea>
+            <div class="btn-group" style="margin-top:6px;">
+              <button type="button" id="btnExtractUrls" class="small secondary" data-act="extract-urls">🔍 从文本提取干净网址</button>
+            </div>
+            <div id="urlExtractCandidates" style="margin-top:8px;"></div>
+          </details>
+          <label class="field">
+            <span>正常情况下它应该怎么连？</span>
+            <select id="newAppRoute">
+              <option value="proxy">海外网站，需要走代理加速</option>
+              <option value="direct">国内网站，应该直接连（不费代理流量）</option>
+              <option value="any">只要能打开就行，不挑路线</option>
+            </select>
+          </label>
+          <label class="field"><span>希望走直连的关联域名（不懂可留空）</span><input id="newAppBypass" placeholder="用英文逗号隔开，例如：cdn.example.com" /></label>
+          <div class="btn-group">
+            <button type="button" id="btnSaveCustomApp" data-act="create-custom-app">保存并开启测试</button>
+            <button type="button" id="btnCancelEditApp" class="secondary" style="display:none;" data-act="cancel-edit-app">取消编辑</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px;">
+            <strong>已有软件适配器</strong>
+            <div class="btn-group">
+              <button type="button" id="btnExportApps" class="small secondary" data-act="export-apps">导出规则 JSON</button>
+              <input type="file" id="importAppsFile" accept="application/json,.json" style="display:none;" data-change="import-apps-file" />
+              <button type="button" id="btnImportApps" class="small secondary" data-act="click-target" data-arg="importAppsFile">导入规则 JSON</button>
+            </div>
+          </div>
+          <div id="singleAppTestOut" style="margin-top:10px;"></div>
+          <div id="appManageList" style="margin-top:10px;"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tab 3: Safe Repair & Backups -->
+    <section id="tab-repair" class="tab-pane">
+      <div class="topbar">
+        <div>
+          <h2>一键安全修复（改前自动备份）</h2>
+          <div class="muted">修改前会先明确展示受影响的端口与选项，点开“详细影响”可查看后果并自由勾选是否修复</div>
+        </div>
+      </div>
+
+      <div id="repairOutcomeBanner" class="repair-outcome-banner" style="display:none;"></div>
+      <div id="repairGuideBanner" class="repair-guide-banner" style="display:none;"></div>
+
+      <div class="card" id="repairChecklistCard">
+        <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:10px; margin-bottom:10px;">
+          <div>
+            <strong>修复前核对清单（受影响端口与可控选项）</strong>
+            <div class="muted" id="repairTargetPortBanner">正在读取当前系统代理端口与待修项目...</div>
+          </div>
+          <div class="btn-group">
+            <button type="button" id="btnRunSelectedRepairs" data-act="run-selected-repairs">✨ 执行已勾选的安全修复</button>
+            <button type="button" id="btnPreviewDiff" class="secondary small" data-act="preview-diff">🔍 预览修改对比 (Diff)</button>
+            <button type="button" class="secondary small" data-act="run-scan" data-arg="0">刷新检测清单</button>
+          </div>
+        </div>
+        <div id="repairChecklistBody" class="muted">正在等待体检结果...</div>
+        <div id="repairDiffBox" class="repair-impact-box"></div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card" id="cardClearOrphan">
+          <strong>1. 解决“关掉加速器后电脑突然上不了网”与 WPAD 首连卡顿</strong>
+          <p class="muted">有些代理软件退出时忘记关掉系统开关，导致浏览器和 Steam 打不开。点这个按钮会自动先确认你当前没在用代理，才会安全关掉残留开关（不会误关正在工作的梯子）；也可一键关闭多余的 WPAD 自动检测。</p>
+          <div class="btn-group">
+            <button type="button" id="btnClearOrphan" class="warn" data-act="clear-orphan">清理失效的残留代理开关</button>
+            <button type="button" id="btnDisableWpad" class="small secondary" data-act="disable-wpad">关闭自动检测代理 (WPAD)</button>
+          </div>
+          <div id="repointProxyCardBar" style="display:none; margin-top:10px; padding-top:10px; border-top:1px dashed var(--border);"></div>
+        </div>
+        <div class="card" id="cardSyncOverride">
+          <strong>2. 一键优化“国内直连 + 海外加速”分流白名单</strong>
+          <p class="muted">把你刚才勾选的软件规则自动写入系统白名单：让国内网站和游戏测区接口直接走本地网络（避免国内服务绕远、下载慢），同时确保商店和海外网站正常走加速。</p>
+          <div class="btn-group">
+            <button type="button" id="btnSyncOverride" data-act="sync-override">一键优化系统分流白名单</button>
+            <button type="button" id="btnIntranetBypass" class="small secondary" data-act="apply-intranet-bypass">追加高校/内网直连模板</button>
+          </div>
+          <div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:10px; padding-top:10px; border-top:1px dashed var(--border);">
+            <input id="customBypassInput" data-enter="add-custom-bypass" placeholder="自定义企业/校园直连后缀，如 *.corp.local, *.pku.edu.cn" style="flex:1; min-width:190px; padding:6px 9px;" />
+            <button type="button" id="btnAddCustomBypass" class="small secondary" data-act="add-custom-bypass">备份并追加白名单</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card" id="cardClearDeadEnv">
+          <strong>3. 清理环境变量 / 证书变量 / Git·npm 死代理</strong>
+          <p class="muted">浏览器能上网但 <code>git</code> / <code>pip</code> / <code>node</code> 报错，常因环境变量、全局 <code>.gitconfig/.npmrc</code> 残留死端口或失效 <code>SSL_CERT_FILE</code>。操作前均先备份，绝不误删存活端口。</p>
+          <div class="btn-group">
+            <button type="button" id="btnClearDeadEnv" class="warn" data-act="clear-dead-env">清理失效环境变量</button>
+            <button type="button" id="btnClearDevTool" class="small warn" data-act="clear-dev-tool">清理 Git/npm 死代理</button>
+            <button type="button" id="btnClearCaEnv" class="small secondary" data-act="clear-ca-env">清理失效 CA 证书变量</button>
+          </div>
+        </div>
+        <div class="card" id="cardCmdSnippets">
+          <strong>4. 一键生成 Git / 终端 / DNS 常用命令 &amp; 安全刷新缓存</strong>
+          <div class="preset-pills" style="margin:8px 0 4px;">
+            <button type="button" class="pill active" data-act="select-shell" data-arg="ps">PowerShell</button>
+            <button type="button" class="pill" data-act="select-shell" data-arg="cmd">CMD</button>
+            <button type="button" class="pill" data-act="select-shell" data-arg="bash">Git Bash</button>
+          </div>
+          <div id="gitCmdBox" class="code-box" style="margin:6px 0 8px;">加载中...</div>
+          <div class="btn-group">
+            <button type="button" class="small secondary" data-act="copy-id" data-arg="gitCmdBox">复制 Git 代理配置命令</button>
+            <button type="button" id="btnCopyCliEnv" class="small secondary" data-act="copy-id" data-arg="cliEnvBox">复制终端变量命令</button>
+            <button type="button" id="btnFlushDnsNow" class="small" data-act="flush-dns">🔄 一键刷新本机 DNS 缓存</button>
+            <button type="button" id="btnCopyDnsCmd" class="small secondary" data-act="copy-id" data-arg="dnsCmdBox">复制 DNS / Hosts 指引</button>
+          </div>
+          <div id="cliEnvBox" style="display:none;"></div>
+          <div id="dnsCmdBox" style="display:none;"></div>
+        </div>
+      </div>
+
+      <div class="card" id="clientDriftCard" style="display:none;">
+        <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px;">
+          <div>
+            <strong>代理客户端内部规则同步（支持一键安全写入 + 备份回滚，也可手动复制补齐）</strong>
+            <div class="muted">当检测到代理软件自己的配置文件缺少分流域名时，可直接点「一键安全写入（含预览与备份）」，或一键复制列表贴进软件“绕过/直连列表”，彻底防止重启后被覆盖</div>
+          </div>
+        </div>
+        <div id="clientDriftBody"></div>
+      </div>
+
+      <div class="card" id="cardClashYaml">
+        <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:flex-start; gap:8px; margin-bottom:8px;">
+          <div>
+            <div style="display:flex; flex-wrap:wrap; align-items:center; gap:8px;">
+              <strong>多内核分流规则补丁与客户端菜单向导</strong>
+              <span id="patchClientDetectedTag" class="badge b-mono">等待识别客户端</span>
+            </div>
+            <div class="muted" style="margin-top:3px;">第 1 步：选你正在用的代理软件（自动匹配对应格式与精确中英菜单路径，避免贴错地方）</div>
+            <div id="patchClientPills" class="preset-pills" style="margin:6px 0 0;">
+              <button type="button" class="pill active" data-act="select-patch-client" data-arg="clash_verge">Clash Verge Rev</button>
+              <button type="button" class="pill" data-act="select-patch-client" data-arg="mihomo_party">Mihomo Party</button>
+              <button type="button" class="pill" data-act="select-patch-client" data-arg="flclash">FlClash / CuteCloud</button>
+              <button type="button" class="pill" data-act="select-patch-client" data-arg="v2rayn">v2rayN</button>
+              <button type="button" class="pill" data-act="select-patch-client" data-arg="nekobox">NekoBox / sing-box</button>
+              <button type="button" class="pill" data-act="select-patch-client" data-arg="other">其它 / 机场专版</button>
+            </div>
+          </div>
+          <div class="btn-group">
+            <button type="button" id="btnCopyClashYaml" class="small" data-act="copy-id" data-arg="clashYamlBox">一键复制当前补丁</button>
+            <button type="button" id="btnDownloadPatch" class="small secondary" data-act="download-patch">⬇️ 下载补丁文件</button>
+          </div>
+        </div>
+        <div id="patchClientGuideBox" class="client-menu-guide"></div>
+        <div class="preset-pills" style="margin:8px 0 8px;">
+          <span class="muted" style="align-self:center; font-size:12px;">补丁格式：</span>
+          <button type="button" class="pill active" data-act="select-patch-fmt" data-arg="clash_prepend">Clash 安全前置 (prepend-rules · 推荐)</button>
+          <button type="button" class="pill" data-act="select-patch-fmt" data-arg="clash_js">Clash JS 覆写脚本</button>
+          <button type="button" class="pill" data-act="select-patch-fmt" data-arg="clash">Clash 原始 rules:</button>
+          <button type="button" class="pill" data-act="select-patch-fmt" data-arg="singbox">sing-box JSON</button>
+          <button type="button" class="pill" data-act="select-patch-fmt" data-arg="v2rayn">v2rayN 路由 JSON</button>
+          <button type="button" class="pill" data-act="select-patch-fmt" data-arg="bypass">纯域名列表 (专贴 Bypass 框)</button>
+        </div>
+        <div id="clashYamlBox" class="code-box">加载中...</div>
+      </div>
+
+      <div class="card" id="cardScopedLauncher">
+        <strong>单进程免全局代理启动器（不改系统代理 · 进程退出即销毁）</strong>
+        <p class="muted">如果只想让某一个命令行程序或指定软件走本地代理端口，而不动全局系统开关，可选择协议并生成沙盒启动命令或 <code>.bat</code> 脚本：</p>
+        <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:8px;">
+          <select id="scopedProtoSelect" style="width:128px;">
+            <option value="http">HTTP 协议</option>
+            <option value="socks5h">SOCKS5h (远程DNS)</option>
+            <option value="socks5">SOCKS5</option>
+          </select>
+          <input id="scopedTargetInput" data-enter="gen-scoped" placeholder="可选：目标命令或程序路径，如 git pull 或 &quot;C:\App\tool.exe&quot;" style="flex:1; min-width:240px;" />
+          <button type="button" id="btnGenScoped" class="small secondary" data-act="gen-scoped">生成单进程启动脚本</button>
+          <button type="button" id="btnDownloadScopedBat" class="small" data-act="download-scoped-bat">下载 .bat 启动器</button>
+        </div>
+        <div id="scopedLauncherBox" class="code-box" style="max-height:140px;">点击“生成单进程启动脚本”即可预览 PowerShell 与 BAT 启动模板</div>
+      </div>
+
+      <div class="card" id="cardMcpSetup">
+        <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px;">
+          <div>
+            <strong>🤖 AI 编程助手接入（只读 MCP 协议 · Cursor / Claude Code / Codex / Antigravity）</strong>
+            <div class="muted">已自动填入本机绝对路径，复制即用；当 AI Agent 遇到拉库或联网报错时可直接只读排障（零写入风险）：</div>
+            <div class="preset-pills" style="margin:6px 0 0;">
+              <button type="button" class="pill active" data-act="select-mcp-fmt" data-arg="cursor">Cursor / Antigravity JSON</button>
+              <button type="button" class="pill" data-act="select-mcp-fmt" data-arg="claude">Claude Code 命令</button>
+              <button type="button" class="pill" data-act="select-mcp-fmt" data-arg="codex">Codex TOML</button>
+              <button type="button" class="pill" data-act="select-mcp-fmt" data-arg="portable">通用相对路径</button>
+            </div>
+          </div>
+          <button type="button" class="small secondary" data-act="copy-id" data-arg="mcpConfigBox">复制当前 MCP 配置</button>
+        </div>
+        <div id="mcpConfigBox" class="code-box" style="max-height:145px;">{
+  "mcpServers": {
+    "netcompass": {
+      "command": "python",
+      "args": ["app.py", "--mcp"]
+    }
+  }
+}</div>
+      </div>
+
+      <div class="card">
+        <strong>修改记录与后悔药（随时一键还原）</strong>
+        <div id="backupList" class="muted" style="margin-top:8px;">暂无备份记录（当你点过上方修复按钮后，这里会自动出现还原点）</div>
+        <div style="margin-top:12px; padding-top:10px; border-top:1px dashed var(--border);">
+          <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px;">
+            <span class="muted">最近系统改动只读审计轨迹（仅记摘要，不含任何凭据）：</span>
+            <div class="btn-group">
+              <button type="button" class="small secondary" data-act="reset-history">清理记录与日志</button>
+              <button type="button" id="btnWipeAllData" class="small danger" data-act="wipe-all">彻底擦除本机全部运行痕迹</button>
+            </div>
+          </div>
+          <div id="auditLogBox" class="code-box" style="max-height:140px;">暂无系统改动记录</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <strong>网站自身服务端口设置（默认 8766）</strong>
+        <p class="muted">如果 8766 端口被电脑里其它软件占用了，可以在这里直接改成任意 1024~65535 之间的空闲端口。保存后会立刻生效并自动跳转到新地址，下次启动也会记住你的设置。</p>
+        <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:center; max-width:460px;">
+          <input id="serverPortInput" type="number" min="1024" max="65535" data-enter="change-port" placeholder="例如 8766 或 9000" style="width:180px;" />
+          <button type="button" id="btnPortSwitch" data-act="change-port">保存并热切换端口</button>
+          <span class="muted" id="curPortLabel">当前端口: --</span>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <strong>5. 一键摆上桌面（不用每次进文件夹找启动脚本）</strong>
+          <p class="muted">在你的 Windows 桌面生成「NetCompass 网络诊断台」快捷方式，下次双击就能打开。</p>
+          <button type="button" class="secondary" data-act="make-shortcut">生成桌面快捷方式</button>
+        </div>
+        <div class="card">
+          <strong>6. 孤儿代理后台哨兵提醒（每 30 秒只读巡检）</strong>
+          <p class="muted">开启后只要服务在托盘运行，一旦代理软件意外退出留下死开关，系统托盘会立即弹窗提醒你清理，防止突然断网。</p>
+          <div style="display:flex; align-items:center; gap:10px;">
+            <button type="button" id="btnSentinelToggle" class="secondary" data-act="toggle-sentinel">开启后台哨兵提醒</button>
+            <span class="badge b-mono" id="sentinelStatusBadge">哨兵未开启</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tab 4: AI Doctor (BYOK) -->
+    <section id="tab-ai" class="tab-pane">
+      <div class="topbar">
+        <div>
+          <h2>AI 大白话问诊室（支持你自己的 API Key）</h2>
+          <div class="muted">不想看表格？把体检结果直接交给 AI，让它用大白话告诉你哪里坏了、怎么一步步修好。你的 Key 只留在当前页面，关闭网页就销毁。</div>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <strong>第 1 步：选个模型（没有 Key 也能点灰色按钮用本地分析）</strong>
+          <label class="field" style="margin-top:10px;">
+            <span>常见 AI 服务商</span>
+            <select id="aiPreset" data-change="ai-preset"></select>
+          </label>
+          <div id="aiVisionPresetHint" class="muted" style="margin:-6px 0 10px; font-size:12px;"></div>
+          <label class="field"><span>接口地址 (Base URL)</span><input id="aiBaseUrl" placeholder="https://api.deepseek.com/v1" /></label>
+          <label class="field"><span>模型名称（可点下方按钮自动拉取联想）</span><input id="aiModel" list="aiModelSuggestions" placeholder="deepseek-chat" /></label>
+          <datalist id="aiModelSuggestions"></datalist>
+          <label class="field">
+            <span>你的 API Key（如果用本机 Ollama 可不填，填完按回车直接诊断）</span>
+            <input id="aiKey" type="password" autocomplete="off" data-enter="run-ai-diag" placeholder="sk-...（不会保存到硬盘或上传到别处）" />
+          </label>
+          <label class="field">
+            <span>AI 请求怎么联网？</span>
+            <select id="aiProxyMode">
+              <option value="auto">智能自动（国内接口直连，国外接口走代理）</option>
+              <option value="direct">直接连接（DeepSeek / 硅基流动 / 本地 Ollama 选这个）</option>
+              <option value="system_proxy">走电脑代理（OpenAI / OpenRouter 选这个）</option>
+            </select>
+          </label>
+          <div style="display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin:-4px 0 8px;">
+            <button type="button" id="btnTestAiConn" class="small secondary" data-act="test-ai-conn">🔌 测试接口连通性</button>
+            <button type="button" id="btnFetchAiModels" class="small secondary" data-act="fetch-ai-models">🔄 拉取可用模型</button>
+            <span id="aiConnTestResult" class="muted" style="font-size:12px;"></span>
+          </div>
+          <div id="aiModelQuickPills" class="preset-pills" style="display:none; margin-bottom:8px;"></div>
+
+          <div class="muted" style="margin-bottom:6px;">不知道怎么提问？点下面常见困惑自动填入（会记住你的历史提问）：</div>
+          <div class="preset-pills">
+            <button type="button" class="pill" data-act="fill-question" data-arg="为什么我开了加速器，国内服务或游戏测区反而变慢或地区活动异常了？">国内服务绕路变慢</button>
+            <button type="button" class="pill" data-act="fill-question" data-arg="为什么 Steam 商店能打开，但下载游戏很慢或者提示无网络？">Steam 慢/无网络</button>
+            <button type="button" class="pill" data-act="fill-question" data-arg="为什么 Claude / Gemini / Cursor 这类海外 AI Agent 一直连接超时或报错？">AI Agent 连不上</button>
+            <button type="button" class="pill" data-act="fill-question" data-arg="为什么浏览器能上网，但命令行里的 git / pip 总是连不上？">git/pip 报错</button>
+          </div>
+          <div id="questionMemoryWrap" class="question-memory-wrap" style="display:none;">
+            <div class="question-memory-head">
+              <span class="muted">我的历史提问记忆（下次点一下直接填入规范问题）：</span>
+              <button type="button" class="small secondary" style="padding:2px 8px; font-size:11px;" data-act="clear-q-history">清空记忆</button>
+            </div>
+            <div id="questionMemoryPills" class="preset-pills"></div>
+          </div>
+          <label class="field">
+            <span style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+              <span>想问的问题（可自由输入，提交后会自动精简规范并记住）</span>
+              <span class="btn-group">
+                <button type="button" class="small secondary" style="padding:3px 9px; font-size:11px;" data-act="click-target" data-arg="errScreenshotFile">📷 贴报错截图</button>
+                <button type="button" id="btnNormalizeQuestion" class="small secondary" style="padding:3px 9px; font-size:11px;" data-act="normalize-question">✨ 规范整理一下</button>
+              </span>
+            </span>
+            <textarea id="aiQuestion" rows="3" placeholder="直接描述你遇到的现象就行，支持 Ctrl+V 粘贴报错截图，按 Ctrl+Enter 快速发送..."></textarea>
+          </label>
+          <div id="aiShotPreviewBar" class="shot-preview-bar" style="display:none;"></div>
+          <div class="btn-group">
+            <button type="button" id="btnAiRun" data-act="run-ai-diag">用我的 API Key 开始 AI 诊断</button>
+            <button type="button" class="secondary" data-act="run-local-fallback">没 Key，用本地免费大白话分析</button>
+            <button type="button" id="btnPreviewAiPayload" class="small secondary" data-act="preview-ai-payload">查看发给 AI 的脱敏数据</button>
+          </div>
+          <div class="muted" style="margin-top:8px;">隐私与识图提示：第三方接口仅发脱敏快照并强制 HTTPS；上传/粘贴截图识图请选用支持视觉的模型（如 OpenAI gpt-4o-mini、OpenRouter gemini、硅基流动 Qwen2-VL）。</div>
+        </div>
+
+        <div class="card">
+          <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px;">
+            <strong>AI 给你的诊断与操作建议</strong>
+            <div class="btn-group">
+              <span class="badge b-mono" id="aiModelTag">等待问诊</span>
+              <button type="button" id="btnClearAiChat" class="small secondary" data-act="clear-ai-chat">🔄 开启新话题</button>
+            </div>
+          </div>
+          <div id="aiFollowupHint" class="muted" style="margin-bottom:6px; font-size:12px;">支持多轮追问（仅保留当前页面内存上下文，退出即清零）。</div>
+          <div id="aiOutput" class="ai-output muted">点左边的按钮后，这里会直接给出通俗易懂的原因分析和操作步骤。</div>
+          <div id="aiSmartFollowups" class="ai-smart-followups" style="display:none;"></div>
+          <div id="aiVisionMatches" style="margin-top:8px;"></div>
+          <div class="btn-group" style="margin-top:12px;">
+            <button type="button" id="btnAutoFixAi" style="display:none;" data-act="run-auto-fix">✨ 一键自动解决可修复问题</button>
+            <button type="button" id="btnApplyAiApp" class="secondary" style="display:none;" data-act="apply-ai-app">✨ 一键采纳 AI 推荐规则</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div id="wndModalBackdrop" class="wnd-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="wndModalTitle" aria-hidden="true">
+  <div class="wnd-modal">
+    <div class="wnd-modal-head">
+      <span class="badge b-mono" id="wndModalBadge">操作确认</span>
+      <strong id="wndModalTitle">请确认操作</strong>
+    </div>
+    <div id="wndModalBody" class="wnd-modal-body"></div>
+    <div id="wndModalActions" class="wnd-modal-actions"></div>
+  </div>
+</div>
+
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+<script src="/static/bg.js"></script>
+<script src="/static/app.js"></script>
+</body>
+</html>

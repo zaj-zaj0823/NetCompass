@@ -1,0 +1,60 @@
+{
+  "id": "generic_dev",
+  "name": "通用 Windows 代理 + 开发者/Steam 基础体检",
+  "description": "适用于所有 Windows 代理用户（Clash / Mihomo / v2rayN 等）：检测孤儿代理、国内源直连与 GitHub/Steam 可达性。",
+  "required_bypass_domains": [
+    "localhost",
+    "127.*",
+    "*.cn",
+    "pypi.tuna.tsinghua.edu.cn",
+    "mirrors.aliyun.com",
+    "api.steampowered.com",
+    "login.steampowered.com",
+    "*.steamcontent.com"
+  ],
+  "forbidden_bypass_patterns": [
+    "*.steampowered.com",
+    "store.steampowered.com",
+    "steamcommunity.com",
+    "github.com",
+    "*.github.com"
+  ],
+  "endpoints": [
+    {
+      "id": "cn_mirror",
+      "category": "国内源",
+      "name": "清华 PyPI 镜像",
+      "host": "pypi.tuna.tsinghua.edu.cn",
+      "url": "https://pypi.tuna.tsinghua.edu.cn/simple/",
+      "expected_route": "direct",
+      "note": "建议直连以获得高速下载且不消耗代理流量"
+    },
+    {
+      "id": "github_main",
+      "category": "开发连通",
+      "name": "GitHub 主站",
+      "host": "github.com",
+      "url": "https://github.com/",
+      "expected_route": "proxy",
+      "note": "建议保留走系统代理以保障稳定拉取代码"
+    },
+    {
+      "id": "steam_store",
+      "category": "Steam",
+      "name": "Steam 商店主页",
+      "host": "store.steampowered.com",
+      "url": "https://store.steampowered.com/",
+      "expected_route": "proxy",
+      "note": "商店与社区建议保留走系统代理"
+    },
+    {
+      "id": "domestic_cn",
+      "category": "基础连通",
+      "name": "国内连通性基准",
+      "host": "www.baidu.com",
+      "url": "https://www.baidu.com/",
+      "expected_route": "any",
+      "note": "仅校验本地基础网络是否通畅"
+    }
+  ]
+}

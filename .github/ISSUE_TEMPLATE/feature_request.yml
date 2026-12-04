@@ -1,0 +1,28 @@
+name: Feature / App Adapter Request
+description: 提议新功能、新增软件分流适配规则或代理客户端菜单指引
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: kind
+    attributes:
+      label: 需求类型
+      options:
+        - 新增软件 / 游戏分流适配规则
+        - 新增代理客户端菜单向导支持
+        - 诊断/修复能力增强
+        - 界面与交互优化
+    validations:
+      required: true
+  - type: textarea
+    id: detail
+    attributes:
+      label: 场景与需求描述
+      description: 请说明使用场景、涉及的软件/域名或期望的交互效果
+    validations:
+      required: true
+  - type: textarea
+    id: bundle
+    attributes:
+      label: 可选：导出的规则 JSON 片段（netcompass-apps.json）
+      description: 如果已在 Tab 2 自建并验证了规则，欢迎粘贴导出的 JSON 方便合并进内置模板

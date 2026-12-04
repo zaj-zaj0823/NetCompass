@@ -1,0 +1,157 @@
+<p align="center">
+  <img src="./static/netcompass-logo.png" width="96" height="96" alt="NetCompass · 网罗盘 Logo" />
+</p>
+
+<h1 align="center">NetCompass · 网罗盘 v0.1.0</h1>
+<p align="center"><strong>Windows 代理与多应用智能网络诊断修复台</strong></p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/Version-0.1.0-1b6b42?style=flat-square" alt="Version 0.1.0" />
+  <img src="https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0078D6?style=flat-square" alt="Windows 10/11" />
+  <img src="https://img.shields.io/badge/Python-3.10%2B-3776AB?style=flat-square" alt="Python 3.10+" />
+  <img src="https://img.shields.io/badge/CSP-script--src%20'self'-2b7a78?style=flat-square" alt="Strict CSP" />
+  <img src="https://img.shields.io/badge/MCP-Read--Only%20Stdio-6f42c1?style=flat-square" alt="Read-Only MCP" />
+  <img src="https://img.shields.io/badge/License-MIT-blue?style=flat-square" alt="MIT License" />
+</p>
+
+一款面向 Windows 玩家与开发者的**默认只读、隐私优先、具备因果推理与智能自愈能力**的六层网络与代理冲突诊断工作台。仅监听本机回环 `127.0.0.1`，提供双主题本地 Web 控制台、CLI 命令行、只读 MCP Server 与纯 Win32 系统托盘哨兵。
+
+[English Documentation (README_EN.md)](./README_EN.md) · [更新日志 (CHANGELOG.md)](./CHANGELOG.md) · [安全策略 (SECURITY.md)](./SECURITY.md) · [下载绿色单文件版 (Releases)](https://github.com/zaj-zaj0823/NetCompass/releases)
+
+---
+
+## 正在遇到这些报错？3 秒定位并一键安全修复
+
+> **无需自己懂代理原理**：直接把**报错原文**粘贴到首页输入框，或按 `Ctrl+V` 贴一张**报错截图**，NetCompass 会自动结合本机 6 层实测锁定真凶；发群求助可一键生成**自动脱敏的 PNG 战绩海报 / 微信 QQ 求助卡 / GitHub Issue 摘要**。
+
+| 你搜索的报错 / 典型症状 | 常见背后真凶 | NetCompass 一键解决方式 |
+| --- | --- | --- |
+| **`ERR_PROXY_CONNECTION_FAILED`** / **`ERR_TUNNEL_CONNECTION_FAILED`** / 关掉 Clash·FlClash·v2rayN 后电脑全断网 | 孤儿系统代理开关（`ProxyEnable=1` 指向死端口）、失效 PAC 脚本、或关闭 TUN 后残留 `198.18.x.x` Fake-IP DNS | 自动识别孤儿代理/死 PAC/Fake-IP，改前自动备份，**一键安全清理 + 免管理员刷新 DNS** |
+| **Steam 商店黑屏 / 错误代码 `-118` / `-105` / `-102`** / `api.steampowered.com` 超时 / 国内测区与下载慢 | 系统代理端口错配、绕过白名单误伤商店域名、或某接口直连受阻却走了直连 | 实测表格行内 **「⚡ 改走代理 / ⇄ 改走直连」** 一键切换；支持主流客户端（FlClash / CuteCloud / Clash Verge / Mihomo Party / v2rayN）**一键安全写入白名单 + 逐字节回滚** |
+| **Git `Recv failure: Connection was reset (10054)`** / **`OpenSSL SSL_connect`** / pip **`ProxyError`** / npm **`ETIMEDOUT`** / **`CERTIFICATE_VERIFY_FAILED`** | 浏览器能上网，但命令行环境变量（`HTTP_PROXY`）、全局 `.gitconfig` / `.npmrc` 残留死端口，或失效 `SSL_CERT_FILE` 证书变量 | Layer 2–3 自动全扫并精准清理死端口/失效证书变量，一键生成多终端配置与**单进程沙盒 `.bat`** |
+| **Cursor / Claude Code / Codex / Gemini / OpenAI 报 `APIConnectionError` / `ConnectTimeout` / `407`** | 系统代理端口指向死端口、客户端切在 Global/Direct 模式、或本机多端口冲突 | 顶部卡片 **「⇄ 切换端口」** 自动发现存活代理端口（区分 HTTP/SOCKS5）一键切换；提供**只读 MCP (`--mcp`)** 让 AI 助手直接自查本机网络 |
+
+---
+
+## 为什么需要 NetCompass？（3 秒痛点对比）
+
+| 常见抓狂场景 | 传统手动折腾（30 分钟起） | NetCompass（3 秒定位 + 安全自愈） |
+| --- | --- | --- |
+| **关掉梯子后电脑突然全断网** | 满世界找代理开关/PAC 脚本/DNS 缓存，怕误删配置 | 一键体检秒判孤儿代理/死 PAC/Fake-IP 残留，改前自动备份、一键安全清理 |
+| **系统代理指着死端口，实际客户端开在别的端口** | 翻客户端设置盲猜 `7890 / 7897 / 10808 / 2080` | 自动发现本机存活代理端口（区分 HTTP/SOCKS5），首页**一键改指存活端口** |
+| **浏览器能上网，Git / pip / Cursor / Claude 报错 `10054`** | 逐个排查环境变量、`.gitconfig`、`.npmrc`、CA 证书变量 | Layer 2~3 自动全扫并精准清理死端口，生成多终端命令与单进程沙盒 `.bat` |
+| **Steam 商店黑屏 / 国内网站绕远路下载慢** | 不同代理软件菜单名五花八门，抄 YAML 还把订阅规则覆盖没了 | 自动识别 6 类客户端：**支持主流客户端一键安全写入直连白名单（含 Diff 预览、骨架逐字节校验与自动备份回滚）**，未知客户端提供中英菜单向导 + 截图问 AI |
+| **想发群/小红书求助或晒网速，但怕泄露 IP 与账号** | 手动打码半天还说不清哪一层坏了 | **📸 一键生成高清脱敏战绩海报 PNG**（支持直接 `Ctrl+V` 贴图）+ 微信求助卡 |
+
+---
+
+## 界面预览（宣纸水墨 · 玄墨夜色双主题）
+
+| 宣纸水墨（默认浅色） | 玄墨夜色（深色磨砂） |
+| :---: | :---: |
+| ![宣纸水墨主题预览](./docs/screenshots/preview-ink.png) | ![玄墨夜色主题预览](./docs/screenshots/preview-dark.png) |
+
+---
+
+## 六层诊断与因果收敛架构
+
+不内置任何代理内核、不要求 UAC 管理员提权、不扫描个人目录，从物理网卡到端到端应用逐层定位根因：
+
+```mermaid
+flowchart LR
+  L0["Layer 0\n物理网卡/网关/IPv6"] --> L1["Layer 1\nWinINet/PAC/WPAD/白名单"]
+  L1 --> L2["Layer 2\nWinHTTP/DNS/Hosts/CA"]
+  L2 --> L3["Layer 3\nEnv/Git·npm死代理"]
+  L3 --> L4["Layer 4\n端口自动发现/TUN/Mihomo态"]
+  L4 --> L5["Layer 5\n多应用TTFB双通道实测"]
+  L5 --> CE["有向因果引擎 + 0~100健康分"]
+```
+
+1. **Layer 0 · 物理网卡与网关层**：检查活动物理网卡、IPv4/IPv6 默认网关与系统 DNS，识别双默认网关跳变（`MULTI_GATEWAY_CONFLICT`）与 IPv6 黑洞超时（`IPV6_BLACKHOLE_RISK`）。
+2. **Layer 1 · WinINet 系统代理与直连白名单层**：检查 `WinINet` 孤儿开关、死 PAC 脚本、WPAD 自动检测（`WPAD_AUTO_DETECT_ON`），支持无 `eval` 静态 PAC 路由估算、只读预览完整 `ProxyOverride` 标签及自定义企业/校园网直连白名单追加。
+3. **Layer 2 · WinHTTP / DNS / Hosts / TLS 证书层**：检查后台 `WinHTTP` 服务代理、虚拟网卡关闭后残留的 `198.18.x.x` Fake-IP 缓存（`STALE_FAKE_IP_DNS`，免管理员一键 `ipconfig /flushdns`）、Hosts 静态映射冲突与失效 `SSL_CERT_FILE` / `NODE_EXTRA_CA_CERTS` 证书环境变量（`CA_ENV_CONFLICT`）。
+4. **Layer 3 · 命令行环境变量与开发工具层**：识别用户环境变量 `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` 及全局 `git` / `~/.npmrc` 死端口（`DEAD_DEV_TOOL_PROXY`），生成 PowerShell / CMD / Git Bash 常用配置命令。
+5. **Layer 4 · 代理端口自动发现、TUN 与客户端运行态层**：并发扫描本机常见代理端口（`7890/7897/7898/7891/10808/10809/2080/17890/1080/20171`），自动识别 **系统代理端口错配（`PROXY_PORT_MISMATCH`）** 并支持一键改指存活端口；检测 `WattToolkit / Steam++` 双劫持、TUN 并存、Clash / Mihomo 内存运行态（`CLIENT_RUNTIME_MODE_MISMATCH`）及客户端磁盘配置漂移。
+6. **Layer 5 · 多应用端到端实测层**：默认内置 **7 大通用场景适配器**（Steam、GitHub 与国内镜像、AI 接口、Discord / Epic、海外 AI Agent、常见海外服务、基础国内连通），采用 TTFB 首包响应 + 失败自动复核稳定性分级，明确区分「稳定畅通 / 偶发波动 / 拥堵 / 确认不可达」。
+
+---
+
+## 核心智能化亮点
+
+- **0~100 智能网络健康评分仪 + 高清脱敏战绩海报 PNG + 实时 SSE 拓扑**：
+  - 实时计算综合评分（`S/A/B/C/D` 级）与 4 维分项得分（系统通道、分流准确、线路质量、开发环境），同步展示本次会话最近 5 次分数轨迹与**修前→修后对比战报**。
+  - 新增纯浏览器本地 Canvas 渲染的**「📸 战绩海报 PNG」**，自动脱敏并自适应宣纸/玄墨双主题，一键下载并尝试写入剪贴板，发 QQ 群 / 微信 / 小红书 / 抖音无需手动打码。
+  - `/api/diagnostics/stream` SSE `<50ms` 首阶段秒出拓扑，有向因果引擎自动折叠连带下游告警；背景动效采用**原生高刷（60–144Hz）离屏预烘光晕 + 连线分桶合批**，丝滑且低 GPU 占用。
+- **零依赖 Win32 原生极速引擎 + RFC 8305 Happy Eyeballs 多 IP 竞速**：
+  - 核心本机 13 层探针全面使用 Win32 `ctypes`（`GetAdaptersAddresses` / `GetExtendedTcpTable` / `CreateToolhelp32Snapshot` / `WinHttpGetDefaultProxyConfiguration`），替代慢速 PowerShell/`tasklist` 子进程，本地体检仅需 **`~130ms`（提速 46×）**；网络探测采用 120ms 错峰并发多 IP 建连与连接池复用，全量体检提速 **4×** 且显著降低假阴性超时。
+- **行内一键改走代理/直连 + 顶部卡片一键切换系统代理端口**：
+  - 实测表格每一行支持直接点击 **「⚡ 改走代理 / ⇄ 改走直连」**，一键同步预期规则与 Windows `ProxyOverride`（改前自动备份、保留 `<local>`、切完自动复检并出分项战报）。
+  - 顶部「浏览器与游戏登录开关」卡片支持 **「⇄ 切换端口」** 弹窗：毫秒级展示本机存活代理端口、支持自定义端口实时探活与 `HTTP / SOCKS5` 协议选择、死端口安全门禁拦截与自动备份回滚。
+- **自动发现存活代理端口 + 安全一键改指**：
+  - 无需盲猜端口号：当系统代理指着死端口而本机其它端口正在活跃监听时，首页直接弹出**「⚡ 一键改指存活端口」**（改前自动备份，仅允许指向经实时确认存活的回环端口）。
+- **结合实时体检的自然语言症状秒查（免 API Key）**：
+  - 首页输入框既支持粘贴报错原文（如 `ERR_PROXY_CONNECTION_FAILED`、`APIConnectionError`），也支持直接用大白话描述现象（如“Steam 商店黑屏”“退出梯子后断网”“git 10054”），0.1 秒结合本机最新体检报告精准定位原因并直达修复动作。
+- **代理客户端中英双语菜单向导 + 防覆盖安全覆写（Tab 3）**：
+  - 自动识别正在运行的客户端（**Clash Verge Rev**、**Mihomo Party**、**FlClash / CuteCloud**、**v2rayN**、**NekoBox / sing-box** 或 **其它/机场专版**），强绑定对应补丁格式（`prepend-rules:` 安全前置覆写、JS 覆写脚本、`sing-box JSON`、`v2rayN JSON`、纯域名 Bypass 列表），防止覆盖原订阅或贴错框。
+  - 提供只读「📂 打开本机配置目录」（严格白名单不改文件）、通用关键词反查与「📷 找不到菜单？截图问 AI」兜底闭环。
+- **隐私友好拖拽加软件 + 单 URL 预探测 + 可编辑自定义规则（Tab 2）**：
+  - 拖入桌面 `.lnk` / `.exe` / `.url` 快捷方式（仅读取纯文件名，绝不扫描硬盘目录），支持日志清洗抽域名、保存前双通道单 URL 预探测（自动推荐直连/代理）、原地编辑（保留多端点）及导入导出规则包（`netcompass-apps.json`）。
+- **Dry-Run Diff 预演、快照预览回滚与运行期空库自愈（Tab 3）**：
+  - 修复前精确预演注册表/环境变量 Diff，支持 WPAD 自动检测关闭、自定义企业/校园白名单追加、还原前弹窗预览完整 JSON 快照、单进程免全局代理 `.bat`/PowerShell 启动器，以及运行期 SQLite 空库自动自愈。
+- **开箱即用的只读 MCP Server（`--mcp`）与智能 BYOK AI 问诊（Tab 4）**：
+  - Tab 3 动态生成本机绝对路径的 **Cursor / Antigravity JSON**、**Claude Code CLI** 与 **Codex TOML** 只读 MCP 配置。
+  - Tab 4 预置 DeepSeek、OpenAI、SiliconFlow、OpenRouter、本机 Ollama 与自定义接口，支持**一键测试连通性**、**一键拉取可用模型列表**、多轮流式对话、**智能推荐追问胶囊**、报错截图识图与发送前脱敏数据预览。API Key 仅存于浏览器 `sessionStorage`，零落盘。
+
+---
+
+## 快速开始
+
+### 环境要求
+
+- Windows 10 / 11
+- Python 3.10+，安装轻量依赖：`pip install -r requirements.txt`（`httpx[socks]` 与 `PyYAML`；Windows 系统托盘采用纯 Win32 `ctypes` 实现，无需 `pystray` 或 `Pillow`）
+
+### 一键启动 Web 工作台
+
+双击目录内的 **`启动NetCompass.bat`**（自动检测 Python 与必需依赖），或在终端运行：
+
+```powershell
+pip install -r requirements.txt
+python app.py
+```
+
+默认打开 `http://127.0.0.1:8766/`（端口被占用时自动顺延空闲端口，支持在网页第 3 页热切换并持久化）。
+
+### 命令行 CLI 与 MCP 模式（零落盘只读）
+
+```powershell
+python app.py --version
+python app.py --list-apps
+python app.py --cli --apps steam,github_dev --deep
+python app.py --cli --profile generic_dev --json --exit-code
+python app.py --mcp
+python app.py --no-browser --no-tray
+```
+
+---
+
+## 安全与隐私基线
+
+- **强制本机回环**：默认仅监听 `127.0.0.1`，拒绝非本机绑定（除非显式 `--unsafe-allow-lan`）。
+- **CSRF + DNS Rebinding 防护**：校验 `Host`、`Origin` / `Referer`、`Sec-Fetch-Site` 与会话级 `X-Wnd-Token`。
+- **严格 CSP**：`script-src 'self'`，零内联脚本与零内联 `on*` 事件属性。
+- **SSRF 与脱敏护栏**：外部 AI 与单 URL 探测拦截私网/CGNAT/回环/元数据/数字 IP；导出与上传前自动掩码 API Key、代理凭据、Cookie/JWT 与本机用户名路径。
+- 详见 [SECURITY.md](./SECURITY.md)。
+
+---
+
+## 运行自动化测试
+
+```powershell
+node --check static/theme-init.js
+node --check static/bg.js
+node --check static/app.js
+python -W error -m unittest discover -s tests -v
+```
+
+欢迎提交 PR 或 Issue，请参阅 [CONTRIBUTING.md](./CONTRIBUTING.md)。

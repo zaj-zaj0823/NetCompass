@@ -1,0 +1,24 @@
+name: Bug Report / 网络异常反馈
+description: 提交问题时建议附上工具导出的脱敏 netcompass-report.json
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: 现象描述
+      description: 简述你遇到的网络或界面问题（例如：哪个游戏/软件打不开）
+    validations:
+      required: true
+  - type: input
+    id: client
+    attributes:
+      label: 使用的代理客户端与模式
+      placeholder: 例如：Clash Verge Rev (系统代理 / TUN)、CuteCloud、v2rayN
+    validations:
+      required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: 脱敏诊断报告片段（可选）
+      description: 可点击网页右上角“导出体检单”生成 netcompass-report.txt（或 /api/export.json，均已自动遮罩账密与本机路径）后贴入关键部分

@@ -1,0 +1,91 @@
+{
+  "id": "steam_pubg",
+  "name": "Steam + PUBG 国内/海外精准分流",
+  "description": "适用于国内网络配合系统代理游玩 Steam 与 PUBG：确保地区接口与核心 CDN 直连，商店/社区与游戏大厅走代理。",
+  "required_bypass_domains": [
+    "country-code.playbattlegrounds.com",
+    "cn.pubg.com",
+    "*.qq.com",
+    "*.gtimg.cn",
+    "*.myqcloud.com",
+    "steamconnecttest.com",
+    "*.steamconnecttest.com",
+    "api.steampowered.com",
+    "login.steampowered.com",
+    "*.steamserver.net",
+    "steamserver.net",
+    "*.steamcontent.com",
+    "steamcontent.com",
+    "*.smogfly.com",
+    "*.manlaxy.com",
+    "cdn.akamai.steamstatic.com",
+    "cdn.cloudflare.steamstatic.com",
+    "steamcdn-a.akamaihd.net"
+  ],
+  "forbidden_bypass_patterns": [
+    "*.steampowered.com",
+    "steampowered.com",
+    "store.steampowered.com",
+    "steamcommunity.com",
+    "*.steamcommunity.com",
+    "prod-live-front.playbattlegrounds.com",
+    "*.playbattlegrounds.com"
+  ],
+  "endpoints": [
+    {
+      "id": "pubg_country",
+      "category": "PUBG",
+      "name": "PUBG 地区识别接口",
+      "host": "country-code.playbattlegrounds.com",
+      "url": "https://country-code.playbattlegrounds.com/country-code",
+      "expected_route": "direct",
+      "expect_json_contains": "CN",
+      "note": "必须直连返回 CN，走代理会变成海外区导致国内活动消失"
+    },
+    {
+      "id": "pubg_lobby",
+      "category": "PUBG",
+      "name": "PUBG 游戏大厅入口",
+      "host": "prod-live-front.playbattlegrounds.com",
+      "url": "https://prod-live-front.playbattlegrounds.com/",
+      "expected_route": "proxy",
+      "note": "直连常超时，需保留走系统代理加速"
+    },
+    {
+      "id": "steam_api",
+      "category": "Steam",
+      "name": "Steam 核心 API",
+      "host": "api.steampowered.com",
+      "url": "https://api.steampowered.com/ISteamWebAPIUtil/GetServerInfo/v1/",
+      "expected_route": "direct",
+      "note": "国内直连可达，应绕过代理避免受代理波动影响"
+    },
+    {
+      "id": "steam_store",
+      "category": "Steam",
+      "name": "Steam 商店主页",
+      "host": "store.steampowered.com",
+      "url": "https://store.steampowered.com/",
+      "expected_route": "proxy",
+      "note": "国内直连常被阻断，必须走系统代理"
+    },
+    {
+      "id": "steam_community",
+      "category": "Steam",
+      "name": "Steam 社区/市场",
+      "host": "steamcommunity.com",
+      "url": "https://steamcommunity.com/",
+      "expected_route": "proxy",
+      "note": "饰品市场与社区依赖系统代理"
+    },
+    {
+      "id": "domestic_cn",
+      "category": "基础连通",
+      "name": "国内连通性基准",
+      "host": "www.baidu.com",
+      "url": "https://www.baidu.com/",
+      "expected_route": "any",
+      "note": "仅校验本地基础网络是否通畅（全局代理模式下允许走代理）"
+    }
+  ]
+}

@@ -1,0 +1,95 @@
+name: CI & Windows Release
+
+on:
+  push:
+    branches: [main, master]
+    tags: ["v*"]
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: windows-latest
+    strategy:
+      matrix:
+        python-version: ["3.11", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+      - name: Check frontend JS syntax
+        run: |
+          node --check static/theme-init.js
+          node --check static/bg.js
+          node --check static/app.js
+      - name: Run unit and integration tests
+        run: python -W error -m unittest discover -s tests -v
+
+  build-exe:
+    needs: test
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install build dependencies
+        run: |
+          pip install -r requirements.txt
+          pip install pyinstaller
+      - name: Build single-file NetCompass.exe (tray + noconsole + icon)
+        shell: pwsh
+        run: |
+          pyinstaller --noconfirm --onefile --noconsole --name NetCompass `
+            --icon=static/netcompass.ico `
+            --hidden-import=socksio `
+            --hidden-import=yaml `
+            --hidden-import=win32_net `
+            --add-data "static;static" `
+            --add-data "profiles;profiles" `
+            app.py
+      - name: Smoke-test packaged NetCompass.exe CLI
+        shell: pwsh
+        run: |
+          $v = Start-Process -FilePath ".\dist\NetCompass.exe" -ArgumentList "--version" -Wait -PassThru -NoNewWindow
+          if ($v.ExitCode -ne 0) { throw "NetCompass.exe --version failed with exit code $($v.ExitCode)" }
+          $l = Start-Process -FilePath ".\dist\NetCompass.exe" -ArgumentList "--list-apps" -Wait -PassThru -NoNewWindow
+          if ($l.ExitCode -ne 0) { throw "NetCompass.exe --list-apps failed with exit code $($l.ExitCode)" }
+          $p = Start-Process -FilePath ".\dist\NetCompass.exe" -ArgumentList "--cli","--no-browser","--no-tray" -Wait -PassThru -NoNewWindow
+          if ($p.ExitCode -ne 0) { throw "NetCompass.exe smoke test failed with exit code $($p.ExitCode)" }
+      - name: Package release archive and SHA256SUMS
+        shell: pwsh
+        run: |
+          $hash = (Get-FileHash "dist/NetCompass.exe" -Algorithm SHA256).Hash.ToLower()
+          "$hash  NetCompass.exe" | Set-Content -Path "dist/SHA256SUMS.txt" -Encoding UTF8
+          Copy-Item "LICENSE", "SECURITY.md", "CHANGELOG.md", "THIRD_PARTY_NOTICES.txt" "dist/"
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: NetCompass-Windows-x64
+          path: |
+            dist/NetCompass.exe
+            dist/SHA256SUMS.txt
+            dist/LICENSE
+            dist/SECURITY.md
+            dist/CHANGELOG.md
+            dist/THIRD_PARTY_NOTICES.txt
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/NetCompass.exe
+            dist/SHA256SUMS.txt
+            dist/LICENSE
+            dist/SECURITY.md
+            dist/CHANGELOG.md
+            dist/THIRD_PARTY_NOTICES.txt
+          generate_release_notes: true

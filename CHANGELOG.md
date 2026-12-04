@@ -1,0 +1,14 @@
+# Changelog
+
+All notable changes to **NetCompass** are documented in this file.
+
+## [0.1.0] - 2026-12-05
+
+### Initial Public Release
+- **6-Layer Read-Only Windows Network & Proxy Diagnostics**: Physical NIC/gateways/IPv6 (`Layer 0`), WinINet proxy/PAC/WPAD/ProxyOverride (`Layer 1`), WinHTTP/DNS/Fake-IP/Hosts/TLS CA (`Layer 2`), shell env & global Git/npm dead proxies (`Layer 3`), loopback port auto-discovery/TUN/Clash·Mihomo runtime (`Layer 4`), and 7 built-in multi-app TTFB dual-channel endpoint probes (`Layer 5`) with directed causal root-cause convergence.
+- **Zero-Dependency Native Win32 Engine (`win32_net.py`) & RFC 8305 Happy Eyeballs**: Direct Win32 `ctypes` probes (`GetAdaptersAddresses`, `GetExtendedTcpTable`, `CreateToolhelp32Snapshot`, `QueryFullProcessImageNameW`, `WinHttpGetDefaultProxyConfiguration`, `SHGetKnownFolderPath`) cut local 13-layer inspection by **46×** (`~6,000ms → ~130ms`); 120ms-staggered Happy Eyeballs multi-IP racing + pooled HTTP/DoH clients cut full scans by **4×**.
+- **One-Click Inline Route Switch & Top-Card Proxy Port Switcher**: Flip any tested endpoint directly between **Proxy** and **Direct** inside the Overview table (`POST /api/repair/switch-route`) with automatic backup and instant rescan; switch or enable local proxy ports directly from the top System Proxy KPI card (`GET /api/proxy-ports`, `POST /api/repair/repoint-proxy`, `auto / http / socks5` + dead-port safety gate).
+- **Client-Aware One-Click Safe Bypass Sync & Byte-Exact Rollback**: Auto-detects `FlClash / CuteCloud`, `Clash Verge Rev`, `Mihomo Party`, `v2rayN`, `NekoBox / sing-box`, and custom clients; supports Diff preview, deterministic safe bypass write with byte-exact skeleton verification, automatic full-file backup (`client-backup-*.json`), and one-click rollback, plus bilingual menu guides and `prepend-rules:` / JS / JSON patches.
+- **0–100 Health Score Gauge, SSE Real-Time Topology & Shareable PNG Poster**: Dual-theme (Ink Light / Obsidian Dark) frosted UI under strict `script-src 'self'` CSP, native 60–144Hz offscreen-sprite batched animations, Before → After repair battle report, and pure-Canvas auto-sanitized PNG score poster export.
+- **Privacy-Safe App Manager, Read-Only MCP (`--mcp`) & BYOK AI Doctor**: Pure-filename drag-and-drop `.lnk`/`.exe` recognition, log URL extraction, pre-save dual-channel URL probe, plug-and-play Cursor/Claude Code/Codex/Antigravity MCP config generator, and BYOK streaming + vision AI doctor with non-destructive privacy payload preview modal (API Key stored in `sessionStorage` only).
+- **CLI, Pure-Win32 Tray Sentinel & Hardening**: `--cli`, `--json`, `--apps`, `--deep`, `--exit-code`, `--list-apps`, `--version`, `--mcp`, pure-Win32 tray sentinel (`tray.py`), Windows `SO_REUSEADDR` disabled against port dual-bind, SQLite WAL + runtime empty-DB self-healing, and `53/53` `-W error` tests.
