@@ -1784,6 +1784,12 @@ def start_controller_with_fallback(
 
 
 def main() -> None:
+    for _stream in (sys.stdin, sys.stdout, sys.stderr):
+        if _stream is not None and hasattr(_stream, "reconfigure"):
+            try:
+                _stream.reconfigure(encoding="utf-8", errors="replace")
+            except (OSError, ValueError):
+                pass
     parser = argparse.ArgumentParser(description="NetCompass - 多 App Windows 网络诊断与 AI 排障台")
     parser.add_argument("--version", action="version", version=f"NetCompass {APP_VERSION}")
     parser.add_argument("--host", default=DEFAULT_HOST)

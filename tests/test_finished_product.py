@@ -418,6 +418,8 @@ class TestFinishedProductV02(unittest.TestCase):
             [sys.executable, str(ROOT_DIR / "app.py"), "--version"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=10,
             check=False,
         )
@@ -428,6 +430,8 @@ class TestFinishedProductV02(unittest.TestCase):
             [sys.executable, str(ROOT_DIR / "app.py"), "--list-apps"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=10,
             check=False,
         )

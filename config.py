@@ -473,10 +473,16 @@ def decode_subprocess_bytes(raw: bytes) -> str:
 
     encodings: list[str] = ["utf-8"]
     pref = locale.getpreferredencoding(False)
-    if pref and pref.lower() not in ("utf-8", "utf8"):
+    pref_low = (pref or "").lower().replace("_", "-")
+    # 单字节西欧代码页（如英文 Windows 的 cp1252）几乎接受任意字节而不抛异常，
+    # 会把合法 GBK 中文误解成乱码；因此非 UTF-8 场景下先尝试严格多字节的 gbk，再回退单字节首选编码。
+    single_byte_western = {"cp1252", "windows-1252", "latin-1", "latin1", "iso-8859-1", "cp437", "cp850"}
+    if pref and pref_low not in ("utf-8", "utf8") and pref_low not in single_byte_western:
         encodings.append(pref)
     if "gbk" not in [e.lower() for e in encodings]:
         encodings.append("gbk")
+    if pref and pref_low in single_byte_western and pref_low not in [e.lower() for e in encodings]:
+        encodings.append(pref)
     for enc in encodings:
         try:
             return raw.decode(enc)

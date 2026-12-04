@@ -232,9 +232,19 @@ def run_mcp_stdio(
     app_store: Optional[AppRuleStore] = None,
 ) -> int:
     """运行换行分隔 JSON-RPC 2.0 stdio 事件循环，直到输入关闭。"""
+    for _stream in (stdin, stdout):
+        if _stream in (sys.stdin, sys.stdout) and _stream is not None and hasattr(_stream, "reconfigure"):
+            try:
+                _stream.reconfigure(encoding="utf-8", errors="replace")
+            except (OSError, ValueError):
+                pass
+
     def _write(obj: dict[str, Any]) -> bool:
         try:
-            stdout.write(json.dumps(obj, ensure_ascii=False) + "\n")
+            try:
+                stdout.write(json.dumps(obj, ensure_ascii=False) + "\n")
+            except UnicodeEncodeError:
+                stdout.write(json.dumps(obj, ensure_ascii=True) + "\n")
             stdout.flush()
             return True
         except (BrokenPipeError, OSError):
