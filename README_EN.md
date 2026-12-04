@@ -69,12 +69,19 @@ Without bundling any proxy kernel, requesting UAC/Admin elevation, or scanning p
 
 ## Quick Start
 
-### Requirements
+### Option 1: Standalone Windows EXE (Recommended, No Python Required)
+
+1. Go to [**Releases**](https://github.com/zaj-zaj0823/NetCompass/releases/latest) and **download only `NetCompass.exe`** (no need to download `Source code`). Double-click it to automatically launch the local Web dashboard in your browser with a system tray icon.
+2. **Windows SmartScreen Notice**: As an independent open-source project without a commercial EV code-signing certificate, Windows may display *"Windows protected your PC"* on first launch — click **More info → Run anyway**. The executable is built transparently by GitHub Actions; you can verify its integrity against **`SHA256SUMS.txt`** (`Get-FileHash NetCompass.exe -Algorithm SHA256`) or run directly from source below.
+
+### Option 2: Run from Source
+
+#### Requirements
 
 - Windows 10 / 11
 - Python 3.10+ with `pip install -r requirements.txt` (`httpx[socks]>=0.27.0`, `PyYAML>=6.0`). The Windows system tray uses pure Win32 `ctypes` — no `pystray` or `Pillow` required.
 
-### Launch Web UI
+#### Launch Web UI
 
 Double-click **`启动NetCompass.bat`** (auto-checks Python & dependencies), or run:
 

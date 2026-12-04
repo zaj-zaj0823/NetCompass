@@ -106,12 +106,19 @@ flowchart LR
 
 ## 快速开始
 
-### 环境要求
+### 方式 1：绿色免安装单文件版（推荐普通用户，免装 Python）
+
+1. 前往 [**Releases 页面**](https://github.com/zaj-zaj0823/NetCompass/releases/latest)，**只需下载 `NetCompass.exe` 这一个文件**（无需下载 `Source code`），放到任意空文件夹双击即可自动打开浏览器进入工作台并在右下角托盘驻留。
+2. **关于 Windows SmartScreen 蓝屏提醒**：本项目为个人免费开源软件，未购买商业 EV 代码签名证书，首次双击从网上下载的 `NetCompass.exe` 时 Windows 可能会提示「Windows 已保护你的电脑」——点击 **「更多信息」→「仍要运行」** 即可。本项目全量代码开源且由 GitHub Actions 自动构建，下载后可对照同页 **`SHA256SUMS.txt`** 核验哈希值（PowerShell 执行 `Get-FileHash NetCompass.exe -Algorithm SHA256`），也可直接按下方方式 2 从源码运行。
+
+### 方式 2：从源码运行（开发者）
+
+#### 环境要求
 
 - Windows 10 / 11
 - Python 3.10+，安装轻量依赖：`pip install -r requirements.txt`（`httpx[socks]` 与 `PyYAML`；Windows 系统托盘采用纯 Win32 `ctypes` 实现，无需 `pystray` 或 `Pillow`）
 
-### 一键启动 Web 工作台
+#### 一键启动 Web 工作台
 
 双击目录内的 **`启动NetCompass.bat`**（自动检测 Python 与必需依赖），或在终端运行：
 
