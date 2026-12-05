@@ -15,6 +15,10 @@
    - User API keys remain strictly in browser `sessionStorage` for the active tab and are never stored in SQLite, backups, or log files.
    - Non-local AI endpoints require `https://` (`http://` is permitted only for local `127.0.0.1` / `localhost` Ollama instances).
    - Proxy auth credentials (`http://user:pass@...`), query tokens, and bearer secrets are redacted prior to export, sharing, or external LLM payload assembly.
+5. **Clash / Mihomo IPC, `/embed` CSP & Offline Subscription Audit**:
+   - Win32 Named Pipe access is strictly restricted to a whitelist of known local Clash/Mihomo pipe names (`verge-mihomo`, `MihomoParty*`, `ClashParty*`, `FlClash*`, `clash-nyanpasu*`, `mihomo*`), and HTTP controller access is restricted to loopback (`127.0.0.1`/`localhost`/`::1`) only. Controller secrets are never returned in API JSON or written to logs.
+   - The main page `/` enforces `X-Frame-Options: DENY` and `frame-ancestors 'none'`. Only the dedicated `/embed` route permits framing by `self`, `http://127.0.0.1:*`, `http://localhost:*`, and `tauri://localhost`.
+   - Subscription YAML auditing (`POST /api/integrations/audit-subscription`) runs 100% offline in memory (`yaml.safe_load`, <=2 MB) and never echoes node passwords, UUIDs, server hostnames/IPs, or auth tokens.
 
 ## Reporting a Vulnerability
 

@@ -21,11 +21,20 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - name: Install dependencies
         run: pip install -r requirements.txt
-      - name: Check frontend JS syntax
+      - name: Check frontend JS & ESM syntax
+        shell: pwsh
         run: |
           node --check static/theme-init.js
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node --check static/bg.js
-          node --check static/app.js
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node --check integrations/netcompass-override.js
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-ChildItem static/js/*.mjs | ForEach-Object {
+            Write-Host "Checking $($_.FullName)"
+            node --check $_.FullName
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
       - name: Run unit and integration tests
         run: python -W error -m unittest discover -s tests -v
 
@@ -52,8 +61,11 @@ jobs:
             --hidden-import=socksio `
             --hidden-import=yaml `
             --hidden-import=win32_net `
+            --hidden-import=kernel_bridge `
+            --hidden-import=subscription_audit `
             --add-data "static;static" `
             --add-data "profiles;profiles" `
+            --add-data "integrations;integrations" `
             app.py
       - name: Smoke-test packaged NetCompass.exe CLI
         shell: pwsh
@@ -67,15 +79,17 @@ jobs:
       - name: Package release archive and SHA256SUMS
         shell: pwsh
         run: |
-          $hash = (Get-FileHash "dist/NetCompass.exe" -Algorithm SHA256).Hash.ToLower()
-          "$hash  NetCompass.exe" | Set-Content -Path "dist/SHA256SUMS.txt" -Encoding UTF8
-          Copy-Item "LICENSE", "SECURITY.md", "CHANGELOG.md", "THIRD_PARTY_NOTICES.txt" "dist/"
+          $hashExe = (Get-FileHash "dist/NetCompass.exe" -Algorithm SHA256).Hash.ToLower()
+          $hashJs = (Get-FileHash "integrations/netcompass-override.js" -Algorithm SHA256).Hash.ToLower()
+          @("$hashExe  NetCompass.exe", "$hashJs  netcompass-override.js") | Set-Content -Path "dist/SHA256SUMS.txt" -Encoding UTF8
+          Copy-Item "LICENSE", "SECURITY.md", "CHANGELOG.md", "THIRD_PARTY_NOTICES.txt", "integrations/netcompass-override.js" "dist/"
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: NetCompass-Windows-x64
           path: |
             dist/NetCompass.exe
+            dist/netcompass-override.js
             dist/SHA256SUMS.txt
             dist/LICENSE
             dist/SECURITY.md
@@ -87,6 +101,7 @@ jobs:
         with:
           files: |
             dist/NetCompass.exe
+            dist/netcompass-override.js
             dist/SHA256SUMS.txt
             dist/LICENSE
             dist/SECURITY.md

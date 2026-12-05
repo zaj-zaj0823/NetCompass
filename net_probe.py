@@ -1013,7 +1013,40 @@ def inspect_mihomo_runtime(
     active_clients: Optional[list[str]] = None,
     http_get: Optional[Callable[[str, dict[str, str]], tuple[int, dict[str, Any]]]] = None,
 ) -> dict[str, Any]:
-    """第 4c 层：只读查询本机回环 Clash/Mihomo External-Controller 实时内存模式（严格仅回环，secret 绝不外泄）。"""
+    """第 4c 层：只读查询本机 Clash/Mihomo 内核实时内存模式（优先 Win32 命名管道 IPC，其次严格回环 HTTP，secret 绝不外泄）。"""
+    # 无自定义 http_get 注入时，先尝试免配置 Win32 命名管道（Clash Verge Rev / Clash Party 默认 IPC 通道）
+    if http_get is None and configs is None:
+        try:
+            from kernel_bridge import list_active_mihomo_pipes, named_pipe_http_request
+
+            for pipe in list_active_mihomo_pipes():
+                try:
+                    code, payload = named_pipe_http_request(pipe, "GET", "/configs", timeout_sec=0.9)
+                    if code == 200 and isinstance(payload, dict) and ("mode" in payload or "mixed-port" in payload or "port" in payload):
+                        tun_obj = payload.get("tun") if isinstance(payload.get("tun"), dict) else {}
+                        return {
+                            "found": True,
+                            "transport": "named_pipe",
+                            "controller": pipe,
+                            "mode": str(payload.get("mode") or "").lower(),
+                            "tun_enable": bool(tun_obj.get("enable", False)),
+                            "mixed_port": payload.get("mixed-port") or payload.get("port"),
+                            "auth_required": False,
+                        }
+                    if code == 401:
+                        return {
+                            "found": True,
+                            "transport": "named_pipe",
+                            "controller": pipe,
+                            "mode": "",
+                            "tun_enable": False,
+                            "auth_required": True,
+                        }
+                except Exception:
+                    continue
+        except Exception:
+            pass
+
     candidates: list[tuple[str, str]] = []
     seen_urls: set[str] = set()
     for ec, sec in _extract_loopback_controller_targets(configs):

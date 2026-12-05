@@ -4,12 +4,12 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "netcompass"
-version = "0.1.1"
-description = "Read-only diagnostics, intelligent causal root-cause analysis, and safety-gated WinINet proxy repair dashboard for Windows gaming and development."
+version = "0.2.0"
+description = "Read-only diagnostics, Clash/Mihomo kernel cockpit, client integration bridge, and safety-gated WinINet proxy repair dashboard for Windows gaming and development."
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.10"
-keywords = ["windows", "proxy", "network", "diagnostics", "clash", "mihomo", "v2rayn", "mcp", "steam"]
+keywords = ["windows", "proxy", "network", "diagnostics", "clash", "clash-verge", "mihomo", "mihomo-party", "flclash", "v2rayn", "mcp", "steam"]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Environment :: Web Environment",
@@ -41,9 +41,11 @@ py-modules = [
     "app_store",
     "causal_engine",
     "config",
+    "kernel_bridge",
     "mcp_server",
     "net_probe",
     "repair",
+    "subscription_audit",
     "tray",
     "win32_net",
 ]

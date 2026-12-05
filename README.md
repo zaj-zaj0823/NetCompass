@@ -2,11 +2,12 @@
   <img src="./static/netcompass-logo.png" width="96" height="96" alt="NetCompass · 网罗盘 Logo" />
 </p>
 
-<h1 align="center">NetCompass · 网罗盘 v0.1.1</h1>
-<p align="center"><strong>Windows 代理与多应用智能网络诊断修复台</strong></p>
+<h1 align="center">NetCompass · 网罗盘 v0.2.0</h1>
+<p align="center"><strong>Windows 代理与多应用智能网络诊断修复台 · Clash / Mihomo 生态原生联动驾驶舱</strong></p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-0.1.1-1b6b42?style=flat-square" alt="Version 0.1.1" />
+  <img src="https://img.shields.io/badge/Version-0.2.0-1b6b42?style=flat-square" alt="Version 0.2.0" />
+  <img src="https://img.shields.io/badge/Clash%20%2F%20Mihomo-Named%20Pipe%20%2B%20Embed-0e7490?style=flat-square" alt="Clash Mihomo Native Bridge" />
   <img src="https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0078D6?style=flat-square" alt="Windows 10/11" />
   <img src="https://img.shields.io/badge/Python-3.10%2B-3776AB?style=flat-square" alt="Python 3.10+" />
   <img src="https://img.shields.io/badge/CSP-script--src%20'self'-2b7a78?style=flat-square" alt="Strict CSP" />
@@ -14,9 +15,9 @@
   <img src="https://img.shields.io/badge/License-MIT-blue?style=flat-square" alt="MIT License" />
 </p>
 
-一款面向 Windows 玩家与开发者的**默认只读、隐私优先、具备因果推理与智能自愈能力**的六层网络与代理冲突诊断工作台。仅监听本机回环 `127.0.0.1`，提供双主题本地 Web 控制台、CLI 命令行、只读 MCP Server 与纯 Win32 系统托盘哨兵。
+一款面向 Windows 玩家与开发者的**默认只读、隐私优先、零商业绑定**的六层网络诊断、Clash/Mihomo 内核驾驶舱与安全修复工作台。仅监听本机回环 `127.0.0.1`，支持**免 Fork 原生嵌入 Clash Verge Rev / Clash Party (Mihomo Party) / FlClash / Clash Nyanpasu**，并提供双主题 Web 控制台、`/embed` 嵌入视图、本机活规则源（`/providers/*`）、CLI 命令行、只读 MCP Server 与纯 Win32 系统托盘哨兵。
 
-[English Documentation (README_EN.md)](./README_EN.md) · [更新日志 (CHANGELOG.md)](./CHANGELOG.md) · [安全策略 (SECURITY.md)](./SECURITY.md) · [下载绿色单文件版 (Releases)](https://github.com/zaj-zaj0823/NetCompass/releases)
+[English Documentation (README_EN.md)](./README_EN.md) · [Clash 客户端联动指南 (integrations/README.md)](./integrations/README.md) · [更新日志 (CHANGELOG.md)](./CHANGELOG.md) · [安全策略 (SECURITY.md)](./SECURITY.md) · [下载绿色单文件版 (Releases)](https://github.com/zaj-zaj0823/NetCompass/releases)
 
 ---
 
@@ -73,6 +74,21 @@ flowchart LR
 4. **Layer 3 · 命令行环境变量与开发工具层**：识别用户环境变量 `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` 及全局 `git` / `~/.npmrc` 死端口（`DEAD_DEV_TOOL_PROXY`），生成 PowerShell / CMD / Git Bash 常用配置命令。
 5. **Layer 4 · 代理端口自动发现、TUN 与客户端运行态层**：并发扫描本机常见代理端口（`7890/7897/7898/7891/10808/10809/2080/17890/1080/20171`），自动识别 **系统代理端口错配（`PROXY_PORT_MISMATCH`）** 并支持一键改指存活端口；检测 `WattToolkit / Steam++` 双劫持、TUN 并存、Clash / Mihomo 内存运行态（`CLIENT_RUNTIME_MODE_MISMATCH`）及客户端磁盘配置漂移。
 6. **Layer 5 · 多应用端到端实测层**：默认内置 **7 大通用场景适配器**（Steam、GitHub 与国内镜像、AI 接口、Discord / Epic、海外 AI Agent、常见海外服务、基础国内连通），采用 TTFB 首包响应 + 失败自动复核稳定性分级，明确区分「稳定畅通 / 偶发波动 / 拥堵 / 确认不可达」。
+
+---
+
+## v0.2.0 重磅新增：Clash / Mihomo 生态零 Fork 原生联动（第 5 页签）
+
+不魔改任何客户端源码、不绑定任何商业机场，全部基于 `127.0.0.1` 回环与 Win32 原生通道打通 **Clash Verge Rev (140k+ ★)**、**Clash Party / Mihomo Party (27k+ ★)**、**FlClash / CuteCloud (55k+ ★)**、**Clash Nyanpasu** 与 **Mihomo Core**：
+
+1. **Win32 命名管道 + 本机 HTTP 内核驾驶舱（`kernel_bridge.py`）**：
+   - 自动发现 `\\.\pipe\verge-mihomo`、`\\.\pipe\MihomoParty*`、`\\.\pipe\ClashParty*`、`\\.\pipe\FlClash*`、`\\.\pipe\clash-nyanpasu*` 等命名管道与本机控制端口（即便客户端默认未暴露 TCP 端口也可直连）。
+   - 支持**策略组并发测速与一键切节点**（含回读校验）、**`Rule / Global / Direct` 运行模式一键切换**、**实时 `/connections` + `/rules` 规则命中透视（含 `198.18.x.x` Fake-IP 标记）**。Secret 严禁回显或落盘。
+2. **`/embed` 客户端内嵌面板 + 本机活规则源 `/providers/*`**：
+   - 开放专用于客户端内嵌的紧凑页面 `http://127.0.0.1:8766/embed?theme=dark`（仅允许 `127.0.0.1` / `localhost` / `tauri://localhost` 嵌入，主页 `/` 仍严格保持 `X-Frame-Options: DENY`）。
+   - 实时对外吐出与 NetCompass 应用分流同步的 `/providers/direct.yaml`、`/providers/proxy.yaml` 活规则源及动态覆写脚本 `/providers/override.js`；附带社区独立插件包 [`integrations/netcompass-override.js`](./integrations/netcompass-override.js) 与白名单安全安装器（支持 Dry-Run 预览与覆盖前自动备份）。
+3. **100% 离线内存订阅 YAML 体检器（`subscription_audit.py`）**：
+   - 纯内存 `yaml.safe_load` 静态排查 `0.0.0.0` 无密控制器、缺失核心 `fake-ip-filter`、`tun` 与 `dns: false` 冲突、`port/mixed-port` 重叠、缺失 `MATCH` 兜底与 Steam 误直连等 6 类高发雷区，输出健康分与一键可抄 `Merge` 修复补丁，**零节点密码/UUID/服务器 IP 回显、绝不联网上传**。
 
 ---
 
@@ -157,7 +173,8 @@ python app.py --no-browser --no-tray
 ```powershell
 node --check static/theme-init.js
 node --check static/bg.js
-node --check static/app.js
+node --check integrations/netcompass-override.js
+Get-ChildItem static/js/*.mjs | ForEach-Object { node --check $_.FullName }
 python -W error -m unittest discover -s tests -v
 ```
 

@@ -1674,6 +1674,93 @@ body.modal-open {
   gap: 6px;
 }
 
+/* v0.2.0: 客户端内嵌紧凑模式 (/embed) 与内核联动卡片 */
+.embed-top-nav {
+  display: none;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  border-radius: 14px;
+  background: var(--card-bg);
+  border: 1px solid var(--border);
+  backdrop-filter: blur(18px);
+}
+.embed-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13.5px;
+  color: var(--heading);
+}
+.embed-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.embed-nav-btn.active {
+  background: var(--btn-bg);
+  color: var(--btn-text);
+  border-color: var(--btn-border);
+}
+html[data-embed="1"] aside {
+  display: none !important;
+}
+html[data-embed="1"] .shell {
+  padding: 10px 12px;
+  gap: 0;
+}
+html[data-embed="1"] .embed-top-nav {
+  display: flex;
+}
+.integration-url-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 11px;
+  border: 1px solid var(--border);
+  background: var(--pill-bg);
+}
+.mono-pill {
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 11.5px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  background: var(--mono-bg);
+  border: 1px solid var(--mono-border);
+  color: var(--mono-text);
+  word-break: break-all;
+}
+.link-btn {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+  padding: 5px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  color: var(--text);
+  background: var(--btn-sec-bg);
+  font-size: 12px;
+}
+.link-btn:hover {
+  background: var(--btn-sec-hover);
+}
+.integration-client-card {
+  margin-bottom: 0;
+  padding: 14px;
+}
+#kernelModeBar button.active {
+  background: var(--btn-bg);
+  color: var(--btn-text);
+  border-color: var(--btn-border);
+}
+
 @media (max-width: 900px) {
   .shell { flex-direction: column; padding: 12px; }
   aside { width: 100%; height: auto; position: static; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 6px; animation: none; }

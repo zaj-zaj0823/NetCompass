@@ -2,6 +2,22 @@
 
 All notable changes to **NetCompass** are documented in this file.
 
+## [0.2.0] - 2026-12-05
+
+### Clash / Mihomo Ecosystem Native Integration, Kernel Cockpit & ES Modules Refactor
+- **Zero-Fork Clash / Mihomo Kernel Cockpit (`kernel_bridge.py` + Tab 5)**:
+  - Native Win32 Named Pipe (`\\.\pipe\verge-mihomo`, `MihomoParty*`, `ClashParty*`, `FlClash*`, `clash-nyanpasu*`, `mihomo*`) HTTP/1.1 bridge via pure `ctypes` (`FindFirstFileW` / `CreateFileW` / `PeekNamedPipe` / `ReadFile`) with strict pipe-name whitelist and automatic loopback HTTP (`127.0.0.1`) fallback — connects directly to **Clash Verge Rev**, **Clash Party (Mihomo Party)**, **FlClash**, **Clash Nyanpasu**, and **Mihomo Core** even when no TCP controller port is exposed.
+  - Concurrent proxy-group delay speedtest (8-worker thread pool + fastest alive node recommendation), one-click proxy node switching with read-back verification, `Rule / Global / Direct` runtime mode switching, and live `/connections` + `/rules` **Rule-Hit X-Ray** with Fake-IP (`198.18.0.0/15`) tagging. Controller secrets are never echoed in JSON or logs.
+- **Native Client Webview Embedding (`/embed`) & Live Local Rule-Providers (`/providers/*`)**:
+  - Added compact `/embed` view (`data-embed="1"`, `?theme=dark|obsidian|ink|light`, scoped `frame-ancestors 'self' http://127.0.0.1:* http://localhost:* tauri://localhost`) so Clash Verge Rev / Clash Party / FlClash / v2rayN users can embed NetCompass cleanly as an external dashboard/webview panel without losing `/` strict `X-Frame-Options: DENY`.
+  - Added live loopback Rule-Providers (`/providers/direct.yaml`, `/providers/proxy.yaml`) and dynamic Clash/Mihomo JavaScript Override Script (`/providers/override.js`) synchronized automatically with NetCompass app routing rules, plus standalone community plugin pack (`integrations/netcompass-override.js` + `integrations/README.md`) and whitelist-gated safe client script installer (`/api/integrations/install-override`, with Dry-Run preview & auto-backup).
+- **100% Offline Subscription YAML Auditor (`subscription_audit.py`)**:
+  - Pure-memory `yaml.safe_load` static audit (<=2 MB) checking 6 high-frequency Clash/Mihomo configuration pitfalls (`0.0.0.0` unauthenticated `external-controller`, missing critical `fake-ip-filter` entries, `tun.enable` with `dns.enable: false`, `port` / `mixed-port` overlap, missing `MATCH` fallback, and Steam/domestic rule anomalies), generating a 0–100 score + copyable `Merge` fix patch with zero node password/UUID/IP echoing.
+- **Zero-Build Native ES Modules Architecture (`static/js/*.mjs`)**:
+  - Refactored monolithic `static/app.js` (6,095 lines) into 8 clean ES Modules (`state.mjs`, `ui.mjs`, `apps.mjs`, `scan.mjs`, `repair.mjs`, `ai.mjs`, `kernel.mjs`, `main.mjs`) under strict `script-src 'self'` CSP with `Alt+1..5` shortcuts and zero bundler overhead.
+- **Test Coverage & Compatibility**:
+  - Expanded `-W error` test suite to **`58/58` passing** under both UTF-8 and English Windows `PYTHONIOENCODING=cp1252` environments (`tests/test_v020_kernel_and_embed.py`), verified via live headless browser E2E (`/` & `/embed?theme=dark`) and PyInstaller single-file EXE smoke tests.
+
 ## [0.1.1] - 2026-12-05
 
 ### Repair Persistence, Official WinINet API Sync & Rebound Detection

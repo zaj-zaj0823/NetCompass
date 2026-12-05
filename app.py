@@ -92,6 +92,20 @@ from repair import (
     sync_proxy_override,
     wipe_backups_and_audit,
 )
+from kernel_bridge import (
+    get_kernel_overview,
+    inspect_live_rule_hits,
+    switch_group_node,
+    switch_kernel_mode,
+    test_group_delays,
+)
+from subscription_audit import (
+    audit_subscription_yaml,
+    build_client_integration_guide,
+    install_override_script_to_client,
+    render_override_js,
+    render_rule_provider_yaml,
+)
 from tray import OrphanProxySentinel, start_tray_async, stop_active_tray
 
 
@@ -500,15 +514,19 @@ def make_handler(
         def log_message(self, format: str, *args: Any) -> None:
             return
 
-        def _send_security_headers(self) -> None:
+        def _send_security_headers(self, *, allow_local_embed: bool = False) -> None:
             self.send_header("X-Content-Type-Options", "nosniff")
-            self.send_header("X-Frame-Options", "DENY")
             self.send_header("Referrer-Policy", "no-referrer")
+            if allow_local_embed:
+                frame_rule = "frame-ancestors 'self' http://127.0.0.1:* http://localhost:* tauri://localhost"
+            else:
+                self.send_header("X-Frame-Options", "DENY")
+                frame_rule = "frame-ancestors 'none'"
             self.send_header(
                 "Content-Security-Policy",
                 "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
                 "script-src 'self'; connect-src 'self'; "
-                "object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'",
+                f"object-src 'none'; base-uri 'self'; {frame_rule}; form-action 'self'",
             )
 
         def _allowed_hosts(self) -> set[str]:
@@ -600,6 +618,8 @@ def make_handler(
             content_type: str,
             status: int = HTTPStatus.OK,
             extra_headers: Optional[dict[str, str]] = None,
+            *,
+            allow_local_embed: bool = False,
         ) -> None:
             try:
                 self.send_response(status)
@@ -608,7 +628,7 @@ def make_handler(
                 if extra_headers:
                     for hk, hv in extra_headers.items():
                         self.send_header(hk, hv)
-                self._send_security_headers()
+                self._send_security_headers(allow_local_embed=allow_local_embed)
                 self.end_headers()
                 self._safe_write_bytes(data)
             except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
@@ -679,17 +699,38 @@ def make_handler(
                     self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
                     return
 
-            if path == "/" or path == "/index.html":
+            if path in ("/", "/index.html", "/embed"):
                 index_file = STATIC_DIR / "index.html"
                 if not index_file.exists():
                     self._send_json({"error": "前端文件不存在"}, HTTPStatus.NOT_FOUND)
                     return
+                is_embed = path == "/embed"
                 html_text = index_file.read_text(encoding="utf-8").replace("__WND_CSRF_TOKEN__", session_csrf)
+                if is_embed:
+                    html_text = html_text.replace('<html lang="zh-CN"', '<html lang="zh-CN" data-embed="1"', 1)
                 self._send_bytes(
                     html_text.encode("utf-8"),
                     "text/html; charset=utf-8",
                     extra_headers={"Cache-Control": "no-store"},
+                    allow_local_embed=is_embed,
                 )
+                return
+
+            if path == "/providers/direct.yaml":
+                body = render_rule_provider_yaml(app_store=store, route="direct", app_ids=app_ids)
+                self._send_bytes(body.encode("utf-8"), "text/yaml; charset=utf-8", extra_headers={"Cache-Control": "no-store"})
+                return
+
+            if path == "/providers/proxy.yaml":
+                body = render_rule_provider_yaml(app_store=store, route="proxy", app_ids=app_ids)
+                self._send_bytes(body.encode("utf-8"), "text/yaml; charset=utf-8", extra_headers={"Cache-Control": "no-store"})
+                return
+
+            if path == "/providers/override.js":
+                cur_port = controller.port if controller else int(self.server.server_address[1])
+                include_fip = qs.get("fakeip", ["1"])[0] not in ("0", "false", "False", "no")
+                body = render_override_js(app_store=store, server_port=cur_port, include_fake_ip_fix=include_fip, app_ids=app_ids)
+                self._send_bytes(body.encode("utf-8"), "application/javascript; charset=utf-8", extra_headers={"Cache-Control": "no-store"})
                 return
 
             if path == "/favicon.ico":
@@ -702,22 +743,50 @@ def make_handler(
 
             if path.startswith("/static/"):
                 rel = path[len("/static/"):]
-                if not rel or "/" in rel or "\\" in rel or ".." in rel:
+                if not rel or "\\" in rel or ".." in rel or "%" in rel or rel.startswith("/"):
                     self._send_json({"error": "Not Found"}, HTTPStatus.NOT_FOUND)
                     return
-                target = STATIC_DIR / rel
-                if not target.exists() or not target.is_file():
+                parts = rel.split("/")
+                # 仅放行顶层静态文件或 static/js/<name>.mjs 单层模块化脚本目录
+                if len(parts) > 2 or (len(parts) == 2 and parts[0] != "js") or any(not seg or seg in (".", "..") for seg in parts):
+                    self._send_json({"error": "Not Found"}, HTTPStatus.NOT_FOUND)
+                    return
+                static_root = STATIC_DIR.resolve()
+                target = (STATIC_DIR / rel).resolve()
+                if not target.is_relative_to(static_root) or not target.exists() or not target.is_file():
                     self._send_json({"error": "Not Found"}, HTTPStatus.NOT_FOUND)
                     return
                 ctype_map = {
                     ".css": "text/css; charset=utf-8",
                     ".js": "application/javascript; charset=utf-8",
+                    ".mjs": "application/javascript; charset=utf-8",
                     ".ico": "image/x-icon",
                     ".png": "image/png",
                     ".svg": "image/svg+xml",
                 }
-                ctype = ctype_map.get(target.suffix.lower(), "application/octet-stream")
+                ctype = ctype_map.get(target.suffix.lower())
+                if not ctype:
+                    self._send_json({"error": "Not Found"}, HTTPStatus.NOT_FOUND)
+                    return
                 self._send_bytes(target.read_bytes(), ctype)
+                return
+
+            if path == "/api/kernel/status":
+                ctrl_hint = (qs.get("controller", [""])[0] or "").strip()
+                sec_hdr = (self.headers.get("X-Kernel-Secret") or "").strip()
+                self._send_json(get_kernel_overview(custom_controller=ctrl_hint, custom_secret=sec_hdr))
+                return
+
+            if path == "/api/kernel/connections":
+                ctrl_hint = (qs.get("controller", [""])[0] or "").strip()
+                host_q = (qs.get("q", [""])[0] or "").strip()
+                sec_hdr = (self.headers.get("X-Kernel-Secret") or "").strip()
+                self._send_json(inspect_live_rule_hits(host_filter=host_q, custom_controller=ctrl_hint, custom_secret=sec_hdr))
+                return
+
+            if path == "/api/integrations/info":
+                cur_port = controller.port if controller else int(self.server.server_address[1])
+                self._send_json(build_client_integration_guide(server_port=cur_port))
                 return
 
             if path == "/api/health":
@@ -1583,7 +1652,112 @@ def make_handler(
                     self._send_json(res)
                     return
 
+                if path == "/api/kernel/status":
+                    ctrl_hint = str(body.get("controller") or "").strip()
+                    sec_val = str(body.get("secret") or "").strip()
+                    self._send_json(get_kernel_overview(custom_controller=ctrl_hint, custom_secret=sec_val))
+                    return
+
+                if path == "/api/kernel/delay-test":
+                    if not aux_semaphore_obj.acquire(blocking=False):
+                        self._send_json({"error": "节点测速任务并发已满，请稍候重试"}, HTTPStatus.TOO_MANY_REQUESTS)
+                        return
+                    try:
+                        group_name = str(body.get("group") or "").strip()
+                        test_url = str(body.get("test_url") or "").strip()
+                        raw_to = body.get("timeout_ms", 3500)
+                        try:
+                            to_ms = int(raw_to)
+                        except (TypeError, ValueError):
+                            to_ms = 3500
+                        ctrl_hint = str(body.get("controller") or "").strip()
+                        sec_val = str(body.get("secret") or "").strip()
+                        res = test_group_delays(
+                            group_name,
+                            test_url=test_url,
+                            timeout_ms=to_ms,
+                            custom_controller=ctrl_hint,
+                            custom_secret=sec_val,
+                        )
+                        self._send_json(res)
+                    finally:
+                        aux_semaphore_obj.release()
+                    return
+
+                if path == "/api/kernel/select-node":
+                    group_name = str(body.get("group") or "").strip()
+                    node_name = str(body.get("node") or "").strip()
+                    ctrl_hint = str(body.get("controller") or "").strip()
+                    sec_val = str(body.get("secret") or "").strip()
+                    with repair_lock_obj:
+                        res = switch_group_node(
+                            group_name,
+                            node_name,
+                            custom_controller=ctrl_hint,
+                            custom_secret=sec_val,
+                            **bdir_kw,
+                        )
+                    self._send_json(res)
+                    return
+
+                if path == "/api/kernel/set-mode":
+                    mode_val = str(body.get("mode") or "").strip().lower()
+                    ctrl_hint = str(body.get("controller") or "").strip()
+                    sec_val = str(body.get("secret") or "").strip()
+                    with repair_lock_obj:
+                        res = switch_kernel_mode(
+                            mode_val,
+                            custom_controller=ctrl_hint,
+                            custom_secret=sec_val,
+                            **bdir_kw,
+                        )
+                    self._send_json(res)
+                    return
+
+                if path == "/api/kernel/connections":
+                    host_q = str(body.get("host_filter") or "").strip()
+                    ctrl_hint = str(body.get("controller") or "").strip()
+                    sec_val = str(body.get("secret") or "").strip()
+                    raw_lim = body.get("limit", 80)
+                    try:
+                        lim = int(raw_lim)
+                    except (TypeError, ValueError):
+                        lim = 80
+                    self._send_json(
+                        inspect_live_rule_hits(
+                            host_filter=host_q,
+                            limit=lim,
+                            custom_controller=ctrl_hint,
+                            custom_secret=sec_val,
+                        )
+                    )
+                    return
+
+                if path == "/api/integrations/audit-subscription":
+                    yaml_txt = str(body.get("yaml_text") or "")
+                    self._send_json(audit_subscription_yaml(yaml_txt))
+                    return
+
+                if path == "/api/integrations/install-override":
+                    ckey = str(body.get("client_key") or "").strip()
+                    dry = _parse_bool_flag(body.get("dry_run"), default=False)
+                    cur_port = controller.port if controller else int(self.server.server_address[1])
+                    with repair_lock_obj:
+                        res = install_override_script_to_client(
+                            ckey,
+                            app_store=store,
+                            server_port=cur_port,
+                            dry_run=dry,
+                            **bdir_kw,
+                        )
+                    if not dry:
+                        res["backups"] = list_backups(**bdir_kw)
+                    self._send_json(res)
+                    return
+
                 self._send_json({"error": "Not Found"}, HTTPStatus.NOT_FOUND)
+            except PermissionError as exc:
+                self._send_json({"error": str(exc)}, HTTPStatus.FORBIDDEN)
             except KeyError as exc:
                 self._send_json({"error": str(exc)}, HTTPStatus.NOT_FOUND)
             except DiagRateLimitError as exc:

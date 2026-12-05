@@ -411,7 +411,8 @@ class TestHttpServerV2(unittest.TestCase):
                     self.assertEqual(c.get(f"{base}/").status_code, 200)
                     self.assertEqual(c.get(f"{base}/static/style.css").status_code, 200)
                     self.assertEqual(c.get(f"{base}/static/bg.js").status_code, 200)
-                    self.assertEqual(c.get(f"{base}/static/app.js").status_code, 200)
+                    self.assertEqual(c.get(f"{base}/static/js/main.mjs").status_code, 200)
+                    self.assertEqual(c.get(f"{base}/static/js/kernel.mjs").status_code, 200)
                     self.assertEqual(c.get(f"{base}/static/../app.py").status_code, 404)
                     boot = c.get(f"{base}/api/bootstrap").json()
                     self.assertGreaterEqual(len(boot["apps"]), 6)
@@ -918,7 +919,8 @@ class TestHttpServerV2(unittest.TestCase):
 
                     # 导出与 AI 预览均脱敏内嵌账密，并携带安全头
                     self.assertIn("default-src 'self'", home.headers.get("Content-Security-Policy", ""))
-                    js_resp = c.get(f"{base}/static/app.js")
+                    js_resp = c.get(f"{base}/static/js/main.mjs")
+                    self.assertEqual(js_resp.status_code, 200)
                     self.assertEqual(js_resp.headers.get("X-Content-Type-Options"), "nosniff")
                     prev = c.post(
                         f"{base}/api/ai/preview-payload",

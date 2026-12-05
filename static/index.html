@@ -21,6 +21,7 @@
     <button type="button" class="nav-btn" data-act="switch-tab" data-arg="apps"><span>2. 想测哪些软件</span><span class="nav-kbd">Alt+2</span></button>
     <button type="button" class="nav-btn" data-act="switch-tab" data-arg="repair"><span>3. 一键安全修复</span><span class="nav-kbd">Alt+3</span></button>
     <button type="button" class="nav-btn" data-act="switch-tab" data-arg="ai"><span>4. AI 大白话问诊</span><span class="nav-kbd">Alt+4</span></button>
+    <button type="button" class="nav-btn" data-act="switch-tab" data-arg="kernel"><span>5. 内核与客户端联动</span><span class="nav-kbd">Alt+5</span></button>
     <div style="margin-top:auto; padding:12px 10px 0;" class="muted">
       <div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-bottom:8px;">
         <button type="button" id="btnThemeToggle" class="small secondary" data-act="toggle-theme">🌙 切换玄墨夜色</button>
@@ -34,7 +35,7 @@
       </div>
       <div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-bottom:6px;">
         <span class="badge b-mono" id="sidePortBadge" style="cursor:pointer;" data-act="switch-tab" data-arg="repair">网站端口: --</span>
-        <span class="badge b-mono" id="sideVersionBadge">v0.1.1</span>
+        <span class="badge b-mono" id="sideVersionBadge">v0.2.0</span>
       </div>
       <div>只看不乱改 · 改前必备份</div>
       <div>个人 Key 绝不存硬盘</div>
@@ -46,6 +47,21 @@
   </aside>
 
   <main>
+    <div id="embedTopNav" class="embed-top-nav" aria-label="客户端内嵌快捷导航">
+      <div class="embed-brand">
+        <img src="/static/netcompass-logo.png" alt="NetCompass" width="22" height="22" />
+        <strong>NetCompass · 嵌入版</strong>
+      </div>
+      <div class="embed-tabs">
+        <button type="button" class="small secondary embed-nav-btn active" data-act="switch-tab" data-arg="overview">1. 体检</button>
+        <button type="button" class="small secondary embed-nav-btn" data-act="switch-tab" data-arg="apps">2. 软件</button>
+        <button type="button" class="small secondary embed-nav-btn" data-act="switch-tab" data-arg="repair">3. 修复</button>
+        <button type="button" class="small secondary embed-nav-btn" data-act="switch-tab" data-arg="ai">4. AI</button>
+        <button type="button" class="small secondary embed-nav-btn" data-act="switch-tab" data-arg="kernel">5. 内核联动</button>
+        <button type="button" class="small secondary" data-act="toggle-theme" title="切换宣纸/玄墨主题">🌓</button>
+      </div>
+    </div>
+
     <!-- Tab 1: Overview -->
     <section id="tab-overview" class="tab-pane active">
       <div class="topbar">
@@ -636,6 +652,119 @@
         </div>
       </div>
     </section>
+
+    <!-- Tab 5: Clash / Mihomo Kernel Cockpit, Client Embedding & Offline Subscription Audit -->
+    <section id="tab-kernel" class="tab-pane">
+      <div class="topbar">
+        <div>
+          <h2>Clash / Mihomo 内核联动与客户端原生嵌入</h2>
+          <div class="muted">无需 Fork 代理软件：原生直连 Clash Verge Rev / Clash Party 命名管道，支持节点并发测速切线、实时规则命中 X-Ray、客户端内嵌面板与离线订阅体检</div>
+        </div>
+        <div class="btn-group">
+          <span class="badge b-mono" id="kernelConnBadge">待检测内核</span>
+          <button type="button" data-act="kernel-refresh">🔄 刷新内核与节点</button>
+        </div>
+      </div>
+
+      <!-- 1. 本机 Clash / Mihomo 内核通道与模式切换 -->
+      <div class="card">
+        <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px;">
+          <div>
+            <strong>1. 本机 Clash / Mihomo 内核驾驶舱（免配置 Win32 命名管道 + 回环 HTTP）</strong>
+            <div class="muted">严格仅限本机 127.0.0.1 / 白名单命名管道通信；零服务商绑定，兼容你当前正在用的任意订阅</div>
+          </div>
+          <div id="kernelModeBar" class="btn-group" style="display:none;">
+            <button type="button" class="small secondary" data-kernel-mode="rule" data-act="kernel-set-mode" data-arg="rule">规则分流 (Rule)</button>
+            <button type="button" class="small secondary" data-kernel-mode="global" data-act="kernel-set-mode" data-arg="global">全局代理 (Global)</button>
+            <button type="button" class="small secondary" data-kernel-mode="direct" data-act="kernel-set-mode" data-arg="direct">全局直连 (Direct)</button>
+          </div>
+        </div>
+
+        <div id="kernelStatusSummary" style="margin-bottom:10px;"></div>
+
+        <details style="margin-bottom:12px;">
+          <summary class="muted" style="cursor:pointer; font-size:12px;">⚙️ 可选：手动指定本机 External-Controller 端口或密钥（仅存当前页内存，绝不落盘）</summary>
+          <div class="grid-2" style="margin-top:8px;">
+            <label class="field">
+              <span>本机控制地址（如 127.0.0.1:9097 / 127.0.0.1:9090）</span>
+              <input id="kernelCtrlInput" placeholder="留空则自动探测命名管道与 9097/9090" data-enter="kernel-refresh" />
+            </label>
+            <label class="field">
+              <span>访问密钥 secret（未设置请留空）</span>
+              <input id="kernelSecretInput" type="password" autocomplete="off" placeholder="仅存于 sessionStorage" data-enter="kernel-refresh" />
+            </label>
+          </div>
+        </details>
+
+        <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:10px;">
+          <select id="kernelGroupSelect" data-change="kernel-group" style="flex:1; min-width:220px;">
+            <option value="">（点击右上角「刷新内核与节点」加载策略组）</option>
+          </select>
+          <select id="kernelTestUrlSelect" style="width:210px;">
+            <option value="https://www.gstatic.com/generate_204">测速目标：Google 204 (综合)</option>
+            <option value="https://store.steampowered.com">测速目标：Steam 商店</option>
+            <option value="https://github.com">测速目标：GitHub</option>
+            <option value="https://api.openai.com">测速目标：OpenAI API</option>
+          </select>
+          <button type="button" id="btnKernelDelayTest" data-act="kernel-delay-test">⚡ 并发测速本组节点</button>
+        </div>
+
+        <div id="kernelNodesBox" class="muted">等待加载本机内核策略组与节点列表...</div>
+      </div>
+
+      <!-- 2. 实时连接与规则命中 X-Ray -->
+      <div class="card">
+        <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px;">
+          <div>
+            <strong>2. 实时规则命中 X-Ray（查清某域名到底命中了订阅里哪条规则、走了哪个节点）</strong>
+            <div class="muted">实时读取本机内核 /connections 与 /rules，输入关键词过滤（如 steam / github / openai / bilibili / 进程名）</div>
+          </div>
+          <div class="btn-group">
+            <input id="kernelConnFilter" placeholder="过滤域名或进程（可留空查看全部）" style="width:230px;" data-enter="kernel-connections" />
+            <button type="button" class="secondary" data-act="kernel-connections">🔍 抓取实时规则命中</button>
+          </div>
+        </div>
+        <div id="kernelConnectionsBox" class="muted">点击右侧「抓取实时规则命中」即可透视当前活跃连接所命中的订阅规则与出口节点链。</div>
+      </div>
+
+      <!-- 3. 零 Fork 原生嵌入主流开源 Clash 客户端 -->
+      <div class="card">
+        <div style="margin-bottom:10px;">
+          <strong>3. 零 Fork 原生嵌入 Clash 生态客户端（内嵌面板 /embed + 动态覆写 + 活规则源）</strong>
+          <div class="muted">把 NetCompass 直接嵌进 Clash Verge Rev / Clash Party / FlClash 官方正版中，保留上游更新且彻底告别规则被覆盖</div>
+        </div>
+        <div id="integrationUrlsBox" style="display:flex; flex-direction:column; gap:8px; margin-bottom:12px;"></div>
+        <div id="integrationClientsGrid" class="grid-2" style="margin-bottom:12px;"></div>
+        <details>
+          <summary class="muted" style="cursor:pointer; font-size:12px;">📋 查看标准 rule-providers YAML 接入片段（适配 Clash Verge Rev Merge / Clash Party 覆写）</summary>
+          <div style="display:flex; justify-content:flex-end; margin:6px 0 4px;">
+            <button type="button" class="small secondary" data-act="copy-id" data-arg="integrationRuleProviderPre">复制 YAML 片段</button>
+          </div>
+          <pre id="integrationRuleProviderPre" class="code-box" style="max-height:200px;"></pre>
+        </details>
+      </div>
+
+      <!-- 4. 纯本地离线订阅 YAML 体检器 -->
+      <div class="card">
+        <div style="margin-bottom:10px;">
+          <strong>4. 离线订阅 YAML 体检器（100% 本机内存解析，绝不上传、不落盘、自动剔除密码/UUID）</strong>
+          <div class="muted">快速查出订阅里的 6 大高频坑：缺失 fake-ip-filter（Windows 假断网/校园网打不开）、0.0.0.0 无密钥暴露、TUN 未开 DNS、缺 MATCH 兜底、宽泛误伤 DIRECT、端口冲突</div>
+        </div>
+        <div id="subAuditDropZone" class="drop-zone" role="button" tabindex="0" data-act="click-target" data-arg="subYamlFileInput" data-enter="click-target:subYamlFileInput" style="margin-bottom:10px; padding:14px;">
+          <div>📄 拖入任意 Clash / Mihomo 订阅 <code>.yaml</code> / <code>.yml</code> 文件到这里，或点击选择本地文件</div>
+          <input id="subYamlFileInput" type="file" accept=".yaml,.yml,.txt" style="display:none;" data-change="sub-yaml-file" />
+        </div>
+        <label class="field">
+          <span>或者直接粘贴订阅 YAML 内容进行离线体检：</span>
+          <textarea id="subAuditInput" rows="5" placeholder="粘贴 Clash / Mihomo 订阅 YAML 片段（仅在你的电脑内存内解析）..."></textarea>
+        </label>
+        <div class="btn-group" style="margin-bottom:10px;">
+          <button type="button" data-act="run-sub-audit">🛡️ 开始离线订阅体检</button>
+          <button type="button" class="secondary" data-act="clear-sub-audit">清空内容</button>
+        </div>
+        <div id="subAuditResult"></div>
+      </div>
+    </section>
   </main>
 </div>
 
@@ -652,6 +781,6 @@
 
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 <script src="/static/bg.js"></script>
-<script src="/static/app.js"></script>
+<script type="module" src="/static/js/main.mjs"></script>
 </body>
 </html>

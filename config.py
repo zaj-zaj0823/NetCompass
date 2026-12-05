@@ -60,7 +60,7 @@ def run_hidden_subprocess(
     return subprocess.run(cmd, **kwargs)
 
 BASE_DIR = Path(__file__).resolve().parent
-APP_VERSION = "0.1.1"
+APP_VERSION = "0.2.0"
 BUNDLE_DIR = Path(getattr(sys, "_MEIPASS", BASE_DIR))
 RUNTIME_DIR = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else BASE_DIR
 
@@ -548,9 +548,29 @@ def detect_known_client_configs(active_processes: list[str] | None = None) -> li
             "path": appdata / "io.github.clash-verge-rev.clash-verge-rev" / "verge.yaml",
         },
         {
+            "client": "Clash Party (Mihomo Party)",
+            "kind": "mihomo_party_yaml",
+            "path": appdata / "clash-party" / "config.yaml",
+        },
+        {
             "client": "Mihomo Party",
             "kind": "mihomo_party_yaml",
             "path": appdata / "mihomo-party" / "config.yaml",
+        },
+        {
+            "client": "Clash Nyanpasu",
+            "kind": "clash_verge_yaml",
+            "path": appdata / "clash-nyanpasu" / "nyanpasu-config.yaml",
+        },
+        {
+            "client": "Clash / Mihomo Core",
+            "kind": "mihomo_party_yaml",
+            "path": Path.home() / ".config" / "mihomo" / "config.yaml",
+        },
+        {
+            "client": "Clash Core",
+            "kind": "mihomo_party_yaml",
+            "path": Path.home() / ".config" / "clash" / "config.yaml",
         },
         {
             "client": "v2rayN",

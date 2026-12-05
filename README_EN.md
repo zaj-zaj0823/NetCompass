@@ -2,11 +2,12 @@
   <img src="./static/netcompass-logo.png" width="96" height="96" alt="NetCompass Logo" />
 </p>
 
-<h1 align="center">NetCompass v0.1.1</h1>
-<p align="center"><strong>Intelligent Windows Proxy &amp; Multi-App Network Diagnostic Console</strong></p>
+<h1 align="center">NetCompass v0.2.0</h1>
+<p align="center"><strong>Intelligent Windows Proxy Diagnostic Console &amp; Clash / Mihomo Ecosystem Companion Cockpit</strong></p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-0.1.1-1b6b42?style=flat-square" alt="Version 0.1.1" />
+  <img src="https://img.shields.io/badge/Version-0.2.0-1b6b42?style=flat-square" alt="Version 0.2.0" />
+  <img src="https://img.shields.io/badge/Clash%20%2F%20Mihomo-Named%20Pipe%20%2B%20Embed-0e7490?style=flat-square" alt="Clash Mihomo Native Bridge" />
   <img src="https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0078D6?style=flat-square" alt="Windows 10/11" />
   <img src="https://img.shields.io/badge/Python-3.10%2B-3776AB?style=flat-square" alt="Python 3.10+" />
   <img src="https://img.shields.io/badge/CSP-script--src%20'self'-2b7a78?style=flat-square" alt="Strict CSP" />
@@ -14,9 +15,9 @@
   <img src="https://img.shields.io/badge/License-MIT-blue?style=flat-square" alt="MIT License" />
 </p>
 
-A lightweight, **read-only-by-default**, privacy-first Windows 6-layer network & proxy conflict diagnostic console with causal root-cause analysis, local proxy port auto-discovery, and safety-gated repairs. Runs strictly on `127.0.0.1` with a dual-theme Web UI, CLI, read-only MCP Server, and pure-Win32 tray sentinel.
+A lightweight, **read-only-by-default**, privacy-first, vendor-neutral Windows 6-layer network diagnostic console and **Clash / Mihomo Kernel Cockpit**. Runs strictly on `127.0.0.1` with zero-fork native integration for **Clash Verge Rev**, **Clash Party (Mihomo Party)**, **FlClash**, and **Clash Nyanpasu**, plus compact `/embed` client webview mode, live loopback Rule-Providers (`/providers/*`), CLI, read-only MCP Server, and pure-Win32 tray sentinel.
 
-[中文说明 (README.md)](./README.md) · [Changelog (CHANGELOG.md)](./CHANGELOG.md) · [Security (SECURITY.md)](./SECURITY.md) · [Download Windows EXE (Releases)](https://github.com/zaj-zaj0823/NetCompass/releases)
+[中文说明 (README.md)](./README.md) · [Clash Client Integration Guide (integrations/README.md)](./integrations/README.md) · [Changelog (CHANGELOG.md)](./CHANGELOG.md) · [Security (SECURITY.md)](./SECURITY.md) · [Download Windows EXE (Releases)](https://github.com/zaj-zaj0823/NetCompass/releases)
 
 ---
 
@@ -51,6 +52,16 @@ Without bundling any proxy kernel, requesting UAC/Admin elevation, or scanning p
 4. **Layer 3 · Shell Env & Dev Tool Layer**: Detects dangling `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` env vars and dead global `git` / `~/.npmrc` proxy configs (`DEAD_DEV_TOOL_PROXY`), and generates copyable PowerShell / CMD / Git Bash snippets.
 5. **Layer 4 · Port Auto-Discovery, TUN & Client Runtime Layer**: Concurrently discovers live local proxy ports (`7890/7897/7898/7891/10808/10809/2080/17890/1080/20171`), flags `PROXY_PORT_MISMATCH` with one-click safety-gated repointing, detects `WattToolkit / Steam++` conflicts and TUN + system-proxy overlap, and inspects live Clash/Mihomo runtime mode (`CLIENT_RUNTIME_MODE_MISMATCH`).
 6. **Layer 5 · End-to-End App Probing Layer**: Ships with **7 initialized adapters** (`Steam`, `GitHub & CN Mirrors`, `AI APIs`, `Discord / Epic`, `Overseas AI Agents`, `Overseas Services`, `Domestic Base`) using TTFB probes with automatic retry-on-failure stability grading.
+
+---
+
+## New in v0.2.0: Zero-Fork Clash / Mihomo Ecosystem Integration (Tab 5)
+
+Vendor-neutral, zero commercial provider lock-in, and 100% loopback (`127.0.0.1`) integration with **Clash Verge Rev**, **Clash Party (Mihomo Party)**, **FlClash**, **Clash Nyanpasu**, and **Mihomo Core**:
+
+1. **Win32 Named Pipe + Loopback HTTP Kernel Cockpit (`kernel_bridge.py`)**: Auto-discovers `\\.\pipe\verge-mihomo`, `MihomoParty*`, `ClashParty*`, `FlClash*`, `clash-nyanpasu*`, and loopback controllers (even when TCP controller ports are disabled); supports concurrent group delay speedtesting, one-click node switching with read-back verification, `Rule / Global / Direct` mode switching, and live `/connections` + `/rules` Rule-Hit X-Ray with Fake-IP (`198.18.0.0/15`) tagging.
+2. **Compact `/embed` View & Live Local Rule-Providers (`/providers/*`)**: Embed `http://127.0.0.1:8766/embed?theme=dark` inside client webviews (scoped `frame-ancestors 'self' http://127.0.0.1:* http://localhost:* tauri://localhost`, while `/` keeps strict `X-Frame-Options: DENY`), subscribe to `/providers/direct.yaml`, `/providers/proxy.yaml`, or `/providers/override.js`, or drop in the standalone [`integrations/netcompass-override.js`](./integrations/netcompass-override.js) script.
+3. **100% Offline Subscription YAML Auditor (`subscription_audit.py`)**: Pure-memory `yaml.safe_load` static audit catching `0.0.0.0` unauthenticated controllers, missing `fake-ip-filter` entries, `tun` + `dns: false` deadlocks, port conflicts, missing `MATCH`, and Steam mis-routing — outputting a score and copyable Merge patch without echoing credentials or server IPs.
 
 ---
 
@@ -108,7 +119,8 @@ python app.py --no-browser --no-tray
 ```powershell
 node --check static/theme-init.js
 node --check static/bg.js
-node --check static/app.js
+node --check integrations/netcompass-override.js
+Get-ChildItem static/js/*.mjs | ForEach-Object { node --check $_.FullName }
 python -W error -m unittest discover -s tests -v
 ```
 
