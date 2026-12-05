@@ -1039,6 +1039,314 @@ class TestRobustnessIntervals(unittest.TestCase):
             finally:
                 ctrl.shutdown()
 
+    def test_16_persistence_rebound_and_asymmetry_guards(self) -> None:
+        """全面回归：WinINet 回弹传播、跨 App 规则冲突消解、宽泛通配符读写对称、HKLM/XDG/嵌套客户端配置持久化。"""
+        from net_probe import (
+            analyze_override_health,
+            inspect_v2rayn_config,
+            inspect_yaml_proxy_config,
+        )
+        from repair import (
+            apply_campus_intranet_bypass,
+            merge_proxy_override,
+            preview_repair_diff,
+            repoint_proxy_to_alive_port,
+            switch_endpoint_route,
+            sync_client_bypass_config,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_p = Path(tmp)
+            db_path = tmp_p / "apps_persist.db"
+            bdir = tmp_p / "backups"
+            store = AppRuleStore(db_path=db_path)
+
+            # 1. 跨 App 冲突与通配符覆盖：切换 *.bilibili.com 覆盖的端点改走代理，应移除覆盖通配符且跨 App 同步不死循环
+            store.upsert_custom_app(
+                {
+                    "id": "custom_bili_dup",
+                    "name": "B站副本",
+                    "category": "测试",
+                    "enabled": True,
+                    "required_bypass": ["api.bilibili.com", "*.bilibili.com"],
+                    "forbidden_bypass": [],
+                    "endpoints": [{"id": "bdup", "name": "B站API", "url": "https://api.bilibili.com/x/web-interface/nav", "expected_route": "direct"}],
+                }
+            )
+            store.upsert_custom_app(
+                {
+                    "id": "custom_bili_proxy",
+                    "name": "B站代理侧",
+                    "category": "测试",
+                    "enabled": True,
+                    "required_bypass": [],
+                    "forbidden_bypass": ["api.bilibili.com"],
+                    "endpoints": [{"id": "bpx", "name": "B站API代理", "url": "https://api.bilibili.com/x/web-interface/nav", "expected_route": "proxy"}],
+                }
+            )
+            comb_conflict = store.get_combined_rules(app_ids=["custom_bili_dup", "custom_bili_proxy"])
+            # 同一 URL 端点去重，且 required 与 forbidden 严格互斥
+            bili_eps = [e for e in comb_conflict["endpoints"] if e["host"] == "api.bilibili.com"]
+            self.assertEqual(len(bili_eps), 1)
+            self.assertFalse(set(x.lower() for x in comb_conflict["required_bypass_domains"]) & set(x.lower() for x in comb_conflict["forbidden_bypass_patterns"]))
+
+            sw_info = store.set_endpoint_route("custom_bili_dup", "bdup", "proxy")
+            self.assertEqual(sw_info["target_route"], "proxy")
+            dup_after = store.get_app("custom_bili_dup")
+            assert dup_after is not None
+            self.assertNotIn("*.bilibili.com", dup_after["required_bypass"])
+            self.assertNotIn("api.bilibili.com", dup_after["required_bypass"])
+            self.assertIn("api.bilibili.com", dup_after["forbidden_bypass"])
+
+            # 2. 宽泛通配符（*.com / *steampowered* / *）读写完全对称，且安全通配符（*.edu.cn）覆盖具体域名不误报缺失
+            ov_list = ["*.edu.cn", "*.com", "*steampowered*", "<local>"]
+            health = analyze_override_health(
+                ov_list,
+                required_bypass=["pypi.tuna.tsinghua.edu.cn", "api.bilibili.com"],
+                forbidden_bypass=["api.steampowered.com"],
+            )
+            self.assertIn("*.com", health["dangerous_bypass"])
+            self.assertIn("*steampowered*", health["dangerous_bypass"])
+            self.assertNotIn("pypi.tuna.tsinghua.edu.cn", health["missing_required"])
+            self.assertIn("api.bilibili.com", health["missing_required"])
+
+            merged_ov, added_ov, removed_ov = merge_proxy_override(
+                ";".join(ov_list),
+                required_bypass=["pypi.tuna.tsinghua.edu.cn", "api.bilibili.com", "*.com"],
+                forbidden_bypass=["api.steampowered.com"],
+            )
+            self.assertIn("*.com", removed_ov)
+            self.assertIn("*steampowered*", removed_ov)
+            self.assertIn("api.bilibili.com", added_ov)
+            self.assertNotIn("pypi.tuna.tsinghua.edu.cn", added_ov)
+            # 写后再检必须零残留、零死循环
+            post_health = analyze_override_health(
+                merged_ov.split(";"),
+                required_bypass=["pypi.tuna.tsinghua.edu.cn", "api.bilibili.com"],
+                forbidden_bypass=["api.steampowered.com"],
+            )
+            self.assertEqual(post_health["dangerous_bypass"], [])
+            self.assertEqual(post_health["missing_required"], [])
+
+            # 3. run_safe_auto_fix 与 apply_campus_intranet_bypass 回弹透传验证
+            rebound_fix = run_safe_auto_fix(
+                {"issues": [{"code": "DANGEROUS_BYPASS"}]},
+                actions=["sync_override"],
+                sync_override_fn=lambda: {
+                    "ok": True,
+                    "changed": True,
+                    "verified_persisted": False,
+                    "message": "写入后被外部进程覆写回弹",
+                },
+            )
+            self.assertTrue(rebound_fix["changed"])
+            self.assertFalse(rebound_fix["verified_persisted"])
+            self.assertEqual(rebound_fix["reverted_steps"], ["sync_override"])
+            self.assertEqual(rebound_fix["done_steps"], [])
+            self.assertIn("覆写回弹", rebound_fix["message"])
+
+            frozen_reg = {"proxy_enable": 1, "proxy_server": "127.0.0.1:7890", "proxy_override": "localhost;<local>"}
+            campus_reb = apply_campus_intranet_bypass(
+                wininet_reader=lambda: dict(frozen_reg),
+                reg_writer=lambda n, v, k: None,  # 模拟外部程序瞬时覆写回原值
+                notifier=lambda: True,
+                backup_dir=bdir,
+            )
+            self.assertTrue(campus_reb["changed"])
+            self.assertFalse(campus_reb["verified_persisted"])
+            self.assertIn("覆写", campus_reb["message"])
+
+            # 4. repoint_proxy_to_alive_port 顺手清理并存死 PAC，以及 switch_endpoint_route 写失败回滚 SQLite
+            reg_pac = {
+                "proxy_enable": 1,
+                "proxy_server": "127.0.0.1:17890",
+                "proxy_override": "localhost;<local>",
+                "auto_config_url": "http://127.0.0.1:17891/pac",
+                "auto_detect": 0,
+            }
+
+            def _w_pac(n: str, v: Any, k: str) -> None:
+                m = {"ProxyEnable": "proxy_enable", "ProxyServer": "proxy_server", "ProxyOverride": "proxy_override", "AutoConfigURL": "auto_config_url"}
+                reg_pac[m[n]] = v
+
+            rp_pac = repoint_proxy_to_alive_port(
+                7890,
+                wininet_reader=lambda: dict(reg_pac),
+                tcp_checker=lambda h, p: p == 7890,
+                reg_writer=_w_pac,
+                notifier=lambda: True,
+                backup_dir=bdir,
+            )
+            self.assertTrue(rp_pac["ok"])
+            self.assertTrue(rp_pac["verified_persisted"])
+            self.assertEqual(reg_pac["auto_config_url"], "")
+
+            def _failing_writer(n: str, v: Any, k: str) -> None:
+                raise OSError("simulated registry write denied")
+
+            before_route = store.get_app("steam")["endpoints"][0]["expected_route"]  # type: ignore[index]
+            target_flip = "proxy" if before_route == "direct" else "direct"
+            with self.assertRaises(OSError):
+                switch_endpoint_route(
+                    "steam",
+                    "steam_api",
+                    target_flip,
+                    app_store=store,
+                    wininet_reader=lambda: {
+                        "proxy_enable": 1,
+                        "proxy_server": "127.0.0.1:7890",
+                        "proxy_override": "api.steampowered.com;<local>" if target_flip == "proxy" else "localhost;<local>",
+                    },
+                    reg_writer=_failing_writer,
+                    notifier=lambda: True,
+                    tcp_checker=lambda h, p: p == 7890,
+                    process_checker=lambda _: {},
+                    backup_dir=bdir,
+                )
+            # SQLite 应已自动回滚至写前路线
+            self.assertEqual(store.get_app("steam")["endpoints"][0]["expected_route"], before_route)  # type: ignore[index]
+
+            # 5. HKLM 系统级环境变量与临时进程变量隔离（不盲目排入自动修复，也不报假成功）
+            env_hklm_res = clear_dead_env_proxies(
+                env_reader=lambda: {},
+                env_deleter=lambda k: None,
+                tcp_checker=lambda h, p: False,
+                notifier=lambda: True,
+                backup_dir=bdir,
+                system_env_reader=lambda: {"HTTP_PROXY": "http://127.0.0.1:19998"},
+            )
+            self.assertFalse(env_hklm_res["changed"])
+            self.assertEqual(env_hklm_res["system_level"], ["HTTP_PROXY"])
+            self.assertIn("HKLM", env_hklm_res["message"])
+
+            ca_hklm_res = clear_dead_ca_env_vars(
+                env_reader=lambda: {},
+                env_deleter=lambda k: None,
+                notifier=lambda: True,
+                ca_inspector=lambda: {
+                    "broken_ca_vars": [{"key": "SSL_CERT_FILE", "path": "C:/nope.pem", "source": "hklm"}]
+                },
+                backup_dir=bdir,
+            )
+            self.assertFalse(ca_hklm_res["changed"])
+            self.assertEqual(ca_hklm_res["system_level"], ["SSL_CERT_FILE"])
+
+            hklm_only_rep = {
+                "issues": [{"code": "DEAD_ENV_PROXY"}, {"code": "CA_ENV_CONFLICT"}],
+                "layers": {
+                    "env_proxies": {"dead_vars": ["HTTP_PROXY=http://127.0.0.1:19998"], "hkcu_dead_vars": [], "system_dead_vars": ["HTTP_PROXY=http://127.0.0.1:19998"]},
+                    "ca_env": {"broken_ca_vars": [{"key": "SSL_CERT_FILE", "path": "C:/nope.pem", "source": "hklm"}]},
+                },
+            }
+            hklm_plan = compute_auto_fix_plan(hklm_only_rep)
+            self.assertFalse(any(p["id"] in ("clear_dead_env", "clear_ca_env") for p in hklm_plan))
+            diff_hklm = preview_repair_diff(hklm_only_rep, actions=["clear_ca_env"], wininet_reader=lambda: dict(frozen_reg))
+            self.assertFalse(diff_hklm["has_changes"])
+
+            # 6. DevTool 清理：XDG git/config 纯 Python 回退 + .npmrc 带引号与 proxy=null 保护 + 零变动不留空备份
+            xdg_git = tmp_p / "xdg_git_config"
+            xdg_git.write_text("[user]\n\tname = tester\n[http]\n\tproxy = http://127.0.0.1:19991\n[https]\n\tproxy = http://127.0.0.1:19991\n", encoding="utf-8")
+            npmrc_f = tmp_p / ".npmrc"
+            npmrc_f.write_text('proxy="http://127.0.0.1:19992"\nhttps-proxy=null\nregistry=https://registry.npmmirror.com\n', encoding="utf-8")
+            dt_clean = clear_dead_dev_tool_proxies(
+                tcp_checker=lambda h, p: False,
+                dev_inspector=lambda: {
+                    "entries": [
+                        {"tool": "git", "key": "http.proxy", "value": "http://127.0.0.1:19991", "alive": False},
+                        {"tool": "npm", "key": "proxy", "value": "http://127.0.0.1:19992", "alive": False},
+                    ]
+                },
+                npmrc_path=npmrc_f,
+                git_config_paths=[xdg_git],
+                backup_dir=bdir,
+            )
+            self.assertTrue(dt_clean["changed"])
+            self.assertIn("git http.proxy", dt_clean["removed"])
+            self.assertIn("npm proxy", dt_clean["removed"])
+            self.assertNotIn("19991", xdg_git.read_text(encoding="utf-8").split("[https]")[0])
+            npm_after = npmrc_f.read_text(encoding="utf-8")
+            self.assertIn("https-proxy=null", npm_after)
+            self.assertNotIn("19992", npm_after)
+
+            noop_bdir = tmp_p / "backups_noop"
+            dt_noop = clear_dead_dev_tool_proxies(
+                tcp_checker=lambda h, p: False,
+                dev_inspector=lambda: {"entries": [{"tool": "git", "key": "http.proxy", "value": "http://127.0.0.1:19993", "alive": False}]},
+                git_unset_runner=lambda k: 1,
+                backup_dir=noop_bdir,
+            )
+            self.assertFalse(dt_noop["changed"])
+            self.assertEqual(dt_noop["backup_path"], "")
+            self.assertEqual(list(noop_bdir.glob("devtool-backup-*.json")) if noop_bdir.exists() else [], [])
+
+            # 7. Mihomo Party 嵌套 sysProxy.bypass（含空列表不静默）与 v2rayN v7 嵌套 systemProxyItem + 便携版关闭后可还原
+            mp_yaml = tmp_p / "mihomo_nested.yaml"
+            mp_yaml.write_text("sysProxy:\n  enable: true\n  bypass: []\n", encoding="utf-8")
+            mp_insp = inspect_yaml_proxy_config(mp_yaml, ["api.bilibili.com"], ["api.steampowered.com"], "Mihomo Party")
+            self.assertIn("api.bilibili.com", mp_insp["missing_required"])
+
+            v2_dir = tmp_p / "v2rayN_portable"
+            v2_dir.mkdir(parents=True, exist_ok=True)
+            (v2_dir / "v2rayN.exe").write_bytes(b"MZ")
+            v2_json = v2_dir / "guiNConfig.json"
+            v2_orig = json.dumps({"systemProxyItem": {"sysProxyType": 1, "systemProxyExceptions": "localhost;*.com;<local>"}}, indent=2)
+            v2_json.write_text(v2_orig, encoding="utf-8")
+            v2_insp = inspect_v2rayn_config(v2_json, ["api.bilibili.com"], ["api.steampowered.com"])
+            self.assertIn("*.com", v2_insp["dangerous_bypass"])
+            self.assertIn("api.bilibili.com", v2_insp["missing_required"])
+
+            client_cfgs = [
+                {"client": "Mihomo Party", "kind": "mihomo_party_yaml", "path": str(mp_yaml)},
+                {"client": "v2rayN", "kind": "v2rayn_json", "path": str(v2_json)},
+            ]
+            # 用仅包含 bilibili(direct) + steam(proxy) 的干净规则验证写盘与回滚
+            clean_store = AppRuleStore(db_path=tmp_p / "clean_apps.db")
+            clean_store.set_endpoint_route("steam", "steam_api", "proxy")
+            res_mp_sync = sync_client_bypass_config(
+                "Mihomo Party", app_store=clean_store, app_ids=["bilibili", "steam"], backup_dir=bdir, configs_provider=lambda: client_cfgs
+            )
+            self.assertTrue(res_mp_sync["changed"])
+            self.assertIn("sysProxy", mp_yaml.read_text(encoding="utf-8"))
+            self.assertIn("彻底退出并重新打开", res_mp_sync["reload_tip"])
+
+            res_v2_sync = sync_client_bypass_config(
+                "v2rayN", app_store=clean_store, app_ids=["bilibili", "steam"], backup_dir=bdir, configs_provider=lambda: client_cfgs
+            )
+            self.assertTrue(res_v2_sync["changed"])
+            self.assertIn("*.com", res_v2_sync["removed"])
+            v2_parsed_after = json.loads(v2_json.read_text(encoding="utf-8"))
+            self.assertNotIn("*.com", v2_parsed_after["systemProxyItem"]["systemProxyExceptions"])
+            # 模拟便携版 v2rayN 已关闭（configs_provider 返回 []），仍可安全逐字节还原
+            v2_restored = restore_backup(
+                res_v2_sync["backup_filename"],
+                backup_dir=bdir,
+                configs_provider=lambda: [],
+            )
+            self.assertTrue(v2_restored["ok"])
+            self.assertEqual(v2_json.read_text(encoding="utf-8"), v2_orig)
+
+            # 8. 非零 ProxyEnable=2 / 畸形无端口 ProxyServer / 仅含 dangerous_bypass 的客户端配置漂移
+            diag_edge = run_full_diagnostics(
+                app_store=clean_store,
+                app_ids=["steam"],
+                wininet_reader=lambda: {"proxy_enable": 2, "proxy_server": "127.0.0.1", "proxy_override": "<local>", "auto_config_url": "", "auto_detect": 0},
+                winhttp_inspector=lambda: {"enabled": False, "proxy_server": "", "bypass_list": "", "orphan": False},
+                env_inspector=lambda: {"vars": {}, "dead_vars": []},
+                dev_tool_inspector=lambda: {"entries": [], "dead_entries": []},
+                ca_env_inspector=lambda: {"ca_vars": {}, "broken_ca_vars": []},
+                tun_inspector=lambda: {"adapters": [], "active_count": 0},
+                network_base_inspector=lambda: {"ok": True, "active_interfaces": ["Wi-Fi"], "default_gateways": [], "dns_servers": ["223.5.5.5"], "has_ipv6_gateway": False, "multi_gateway_conflict": False},
+                hosts_inspector=lambda hs: {"conflicts": [], "total_entries": 0},
+                tcp_checker=lambda h, p: False,
+                process_checker=lambda ps: {},
+                client_configs_inspector=lambda req, forb: [{"client": "v2rayN", "kind": "v2rayn_json", "found": True, "missing_required": [], "dangerous_bypass": ["*.com"]}],
+                mihomo_runtime_inspector=lambda hs: {"running": False},
+                skip_network_probe=True,
+            )
+            edge_codes = {i["code"] for i in diag_edge["issues"]}
+            self.assertIn("ORPHAN_PROXY", edge_codes)
+            self.assertIn("CLIENT_CONFIG_DRIFT", edge_codes)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

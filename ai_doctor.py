@@ -242,21 +242,25 @@ def compute_auto_fix_plan(report: dict[str, Any]) -> list[dict[str, Any]]:
             }
         )
     if "DEAD_ENV_PROXY" in codes:
-        env_text = "、".join(str(x) for x in dead_vars) if dead_vars else "命令行残留环境变量"
-        plan.append(
-            {
-                "id": "clear_dead_env",
-                "label": "清掉命令行/编程工具里已经失效的旧代理记录",
-                "target_summary": f"清理已死亡的代理环境变量：{env_text}",
-                "ports": [str(x) for x in dead_vars] if dead_vars else ["HKCU\\Environment"],
-                "impact": (
-                    "• 修改对象：仅清除确认指向死端口的用户环境变量（HTTP_PROXY / HTTPS_PROXY / ALL_PROXY），仍在存活的端口会被保留。\n"
-                    "• 修复后影响：新打开终端里的 git / pip / uv / npm 不再因连不上旧端口而报错，恢复按系统网络或直连访问。\n"
-                    "• 注意事项：若该变量仅存在于你启动工具前的当前命令行窗口中，永久表里查不到时需重开终端才生效。"
-                ),
-                "default_checked": True,
-            }
-        )
+        env_layer = clean_rep.get("layers", {}).get("env_proxies", {}) or {}
+        hkcu_dead = env_layer.get("hkcu_dead_vars")
+        # 仅当存在用户级 HKCU 死变量（或模拟报告未拆分来源字段）时才提供一键清理，避免 HKLM/临时终端变量反复空转
+        if hkcu_dead is None or len(hkcu_dead) > 0:
+            env_text = "、".join(str(x) for x in (hkcu_dead if hkcu_dead else dead_vars)) if (hkcu_dead or dead_vars) else "命令行残留环境变量"
+            plan.append(
+                {
+                    "id": "clear_dead_env",
+                    "label": "清掉命令行/编程工具里已经失效的旧代理记录",
+                    "target_summary": f"清理已死亡的代理环境变量：{env_text}",
+                    "ports": [str(x) for x in (hkcu_dead if hkcu_dead else dead_vars)] if (hkcu_dead or dead_vars) else ["HKCU\\Environment"],
+                    "impact": (
+                        "• 修改对象：仅清除确认指向死端口的用户环境变量（HTTP_PROXY / HTTPS_PROXY / ALL_PROXY），仍在存活的端口会被保留。\n"
+                        "• 修复后影响：新打开终端里的 git / pip / uv / npm 不再因连不上旧端口而报错，恢复按系统网络或直连访问。\n"
+                        "• 注意事项：若该变量位于系统级(HKLM)或启动前临时终端内存中，需在系统环境变量或新开终端处理。"
+                    ),
+                    "default_checked": True,
+                }
+            )
     if "STALE_FAKE_IP_DNS" in codes:
         plan.append(
             {
@@ -272,20 +276,23 @@ def compute_auto_fix_plan(report: dict[str, Any]) -> list[dict[str, Any]]:
             }
         )
     if "CA_ENV_CONFLICT" in codes:
-        ca_vars = [str(x.get("key")) for x in (clean_rep.get("layers") or {}).get("ca_env", {}).get("broken_ca_vars", [])]
-        plan.append(
-            {
-                "id": "clear_ca_env",
-                "label": "清理指向失效路径的命令行证书环境变量",
-                "target_summary": f"清理失效 CA 证书环境变量：{', '.join(ca_vars) or 'SSL_CERT_FILE'}",
-                "ports": ca_vars or ["HKCU\\Environment"],
-                "impact": (
-                    "• 修改对象：仅删除已指向不存在文件的用户证书环境变量（修改前自动保存可还原备份）。\n"
-                    "• 修复后影响：Git / pip / Node / curl 恢复使用系统默认证书链，消除误报 SSL 证书失败。"
-                ),
-                "default_checked": True,
-            }
-        )
+        broken_ca = (clean_rep.get("layers") or {}).get("ca_env", {}).get("broken_ca_vars", []) or []
+        hkcu_ca = [x for x in broken_ca if x.get("source", "hkcu") == "hkcu"]
+        if hkcu_ca or not broken_ca:
+            ca_vars = [str(x.get("key")) for x in (hkcu_ca or broken_ca) if x.get("key")]
+            plan.append(
+                {
+                    "id": "clear_ca_env",
+                    "label": "清理指向失效路径的命令行证书环境变量",
+                    "target_summary": f"清理失效 CA 证书环境变量：{', '.join(ca_vars) or 'SSL_CERT_FILE'}",
+                    "ports": ca_vars or ["HKCU\\Environment"],
+                    "impact": (
+                        "• 修改对象：仅删除已指向不存在文件的用户证书环境变量（修改前自动保存可还原备份）。\n"
+                        "• 修复后影响：Git / pip / Node / curl 恢复使用系统默认证书链，消除误报 SSL 证书失败。"
+                    ),
+                    "default_checked": True,
+                }
+            )
     if "DEAD_DEV_TOOL_PROXY" in codes:
         dt_list = (clean_rep.get("layers") or {}).get("dev_tool_proxies", {}).get("dead_entries") or []
         plan.append(

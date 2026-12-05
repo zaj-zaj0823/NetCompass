@@ -630,8 +630,30 @@ async function createCustomApp() {
   const bypassRaw = document.getElementById("newAppBypass").value.trim();
   if (!name || !url) { toast("请填写软件名称和要测试的网址"); return; }
   const required_bypass = bypassRaw ? bypassRaw.split(/[,，;\r\n]+/).map(s => s.trim()).filter(Boolean) : [];
+  let parsedHost = "";
+  try {
+    const normalizedUrl = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(url) ? url : `https://${url}`;
+    parsedHost = (new URL(normalizedUrl).hostname || "").trim().toLowerCase();
+  } catch (_) {
+    parsedHost = "";
+  }
+  if (expected_route === "direct" && required_bypass.length === 0 && parsedHost && parsedHost.includes(".")) {
+    required_bypass.push(parsedHost);
+  }
   const isEditing = Boolean(state.editingAppId);
   const orig = isEditing ? (state.editingAppOriginal || (state.apps || []).find(a => a.id === state.editingAppId)) : null;
+  let forbidden_bypass = orig && Array.isArray(orig.forbidden_bypass) ? [...orig.forbidden_bypass] : [];
+  if (expected_route === "direct") {
+    const reqSet = new Set(required_bypass.map(x => x.toLowerCase()));
+    forbidden_bypass = forbidden_bypass.filter(x => {
+      const xl = String(x || "").toLowerCase();
+      return xl && xl !== parsedHost && !reqSet.has(xl);
+    });
+  } else if (expected_route === "proxy" && parsedHost) {
+    const cleanedReq = required_bypass.filter(x => String(x || "").toLowerCase() !== parsedHost);
+    required_bypass.length = 0;
+    required_bypass.push(...cleanedReq);
+  }
   const primaryEp = {
     ...(orig && orig.endpoints && orig.endpoints[0] ? orig.endpoints[0] : {}),
     name,
@@ -648,7 +670,7 @@ async function createCustomApp() {
     description: orig ? (orig.description || "") : "",
     enabled: orig ? Boolean(orig.enabled) : true,
     required_bypass,
-    forbidden_bypass: orig && Array.isArray(orig.forbidden_bypass) ? orig.forbidden_bypass : [],
+    forbidden_bypass,
     endpoints: [primaryEp, ...restEps],
   };
   if (isEditing) payload.id = state.editingAppId;
@@ -1187,22 +1209,27 @@ function buildEndpointRowHtml(ep, customProxy) {
   const pH = _analyzeChannel(ep.proxy);
   let routeSwitchBtn = "";
   if (ep.app_id && ep.id) {
+    const wininetProxyOn = Boolean(state.report && state.report.wininet && state.report.wininet.proxy_enable);
     const curIsDirect = ep.effective_route === "direct";
     const wantProxy = curIsDirect || (ep.expected_route === "direct" && !dH.ok && pH.ok);
-    const targetRoute = wantProxy ? "proxy" : "direct";
-    const targetOk = wantProxy ? pH.ok : dH.ok;
-    const targetLat = wantProxy ? pH.lat : dH.lat;
-    const curFailed = wantProxy ? !dH.ok : !pH.ok;
-    const isRecommended = Boolean(targetOk && (curFailed || !ep.route_matches_expectation));
-    const latSuffix = (isRecommended && targetLat !== null) ? ` (${Math.round(targetLat)}ms)` : "";
-    const btnLabel = wantProxy
-      ? `${isRecommended ? "⚡" : "⇄"} 改走代理${latSuffix}`
-      : `${isRecommended ? "⚡" : "⇄"} 改走直连${latSuffix}`;
-    const btnCls = isRecommended ? "ep-route-btn is-recommended" : "ep-route-btn secondary";
-    const btnTitle = wantProxy
-      ? `一键将 ${ep.host} 切为走代理加速（同步规则与系统绕过名单，改前自动备份）`
-      : `一键将 ${ep.host} 切为直接联网不走代理（写入系统直连白名单，改前自动备份）`;
-    routeSwitchBtn = `<button type="button" class="${btnCls}" data-act="switch-ep-route" data-arg="${escapeHtml(ep.app_id)}" data-arg2="${escapeHtml(ep.id)}" data-route="${targetRoute}" data-host="${escapeHtml(ep.host || "")}" title="${escapeHtml(btnTitle)}">${escapeHtml(btnLabel)}</button>`;
+    if (ep.effective_route === "tun_or_direct" && !wininetProxyOn && !wantProxy) {
+      routeSwitchBtn = `<span class="muted" style="font-size:11px;" title="当前由虚拟网卡 TUN 模式接管，WinINet 白名单不生效，请在代理客户端内调整分流规则">TUN 模式请改客户端规则</span>`;
+    } else {
+      const targetRoute = wantProxy ? "proxy" : "direct";
+      const targetOk = wantProxy ? pH.ok : dH.ok;
+      const targetLat = wantProxy ? pH.lat : dH.lat;
+      const curFailed = wantProxy ? !dH.ok : !pH.ok;
+      const isRecommended = Boolean(targetOk && (curFailed || !ep.route_matches_expectation));
+      const latSuffix = (isRecommended && targetLat !== null) ? ` (${Math.round(targetLat)}ms)` : "";
+      const btnLabel = wantProxy
+        ? `${isRecommended ? "⚡" : "⇄"} 改走代理${latSuffix}`
+        : `${isRecommended ? "⚡" : "⇄"} 改走直连${latSuffix}`;
+      const btnCls = isRecommended ? "ep-route-btn is-recommended" : "ep-route-btn secondary";
+      const btnTitle = wantProxy
+        ? `一键将 ${ep.host} 切为走代理加速（同步规则与系统绕过名单，改前自动备份）`
+        : `一键将 ${ep.host} 切为直接联网不走代理（写入系统直连白名单，改前自动备份）`;
+      routeSwitchBtn = `<button type="button" class="${btnCls}" data-act="switch-ep-route" data-arg="${escapeHtml(ep.app_id)}" data-arg2="${escapeHtml(ep.id)}" data-route="${targetRoute}" data-host="${escapeHtml(ep.host || "")}" title="${escapeHtml(btnTitle)}">${escapeHtml(btnLabel)}</button>`;
+    }
   }
 
   const dnsTxt = ep.dns && ep.dns.ok ? `${ep.dns.ips[0] || "OK"}${ep.dns.fake_ip ? " (Fake-IP)" : ""}` : "DNS失败";
@@ -1437,7 +1464,31 @@ function renderDiscoveredPortsBar(d) {
   }
 }
 
-function capturePreRepairSnapshot() {
+const _ACTION_TO_ISSUE_CODES = {
+  clear_orphan: ["ORPHAN_PROXY", "EMPTY_PROXY_SERVER", "ORPHAN_PAC"],
+  sync_override: ["MISSING_BYPASS", "DANGEROUS_BYPASS"],
+  clear_dead_env: ["DEAD_ENV_PROXY"],
+  flush_dns: ["STALE_FAKE_IP_DNS"],
+  clear_ca_env: ["CA_ENV_CONFLICT"],
+  clear_dev_tool: ["DEAD_DEV_TOOL_PROXY"],
+  disable_wpad: ["WPAD_AUTO_DETECT_ON"],
+};
+
+function _issueCodesForActions(actions) {
+  const out = [];
+  const seen = new Set();
+  for (const act of (actions || [])) {
+    for (const c of (_ACTION_TO_ISSUE_CODES[act] || [])) {
+      if (!seen.has(c)) {
+        seen.add(c);
+        out.push(c);
+      }
+    }
+  }
+  return out;
+}
+
+function capturePreRepairSnapshot(targetedCodes = [], actionLabel = "") {
   if (!state.report) return;
   const r = state.report;
   const epMap = {};
@@ -1453,7 +1504,33 @@ function capturePreRepairSnapshot() {
     score: (r.health_score && typeof r.health_score.score === "number") ? r.health_score.score : null,
     issues: (r.issues || []).map(i => ({ code: i.code, title: i.title })),
     epMap,
+    targetedCodes: Array.isArray(targetedCodes) ? [...targetedCodes] : [],
+    actionLabel: String(actionLabel || ""),
+    verifiedPersisted: true,
+    revertedNote: "",
   };
+}
+
+function applyRepairOutcomeMeta(res, okNote) {
+  const persistedFailed = Boolean(res && res.verified_persisted === false);
+  if (persistedFailed) {
+    if (!state.preRepairSnapshot && state.report) {
+      capturePreRepairSnapshot([], "");
+    }
+    if (state.preRepairSnapshot) {
+      state.preRepairSnapshot.verifiedPersisted = false;
+      state.preRepairSnapshot.revertedNote = String(res.message || "");
+    }
+    state.lastRepairNote = "";
+    return "warn";
+  }
+  if (!res || !res.changed || res.blocked) {
+    state.preRepairSnapshot = null;
+    state.lastRepairNote = "";
+    return (!res || res.blocked || !res.ok) ? "warn" : "ok";
+  }
+  state.lastRepairNote = okNote || res.message || "";
+  return "ok";
 }
 
 function renderRepairOutcomeIfPending(newReport) {
@@ -1467,8 +1544,15 @@ function renderRepairOutcomeIfPending(newReport) {
 
   const newScore = (newReport.health_score && typeof newReport.health_score.score === "number") ? newReport.health_score.score : null;
   const oldCodes = new Set((snap.issues || []).map(i => i.code));
-  const newCodes = new Set((newReport.issues || []).map(i => i.code));
+  const newIssues = Array.isArray(newReport.issues) ? newReport.issues : [];
+  const newCodes = new Set(newIssues.map(i => i.code));
   const resolved = (snap.issues || []).filter(i => !newCodes.has(i.code));
+  const newlyAppeared = newIssues.filter(i => !oldCodes.has(i.code));
+  const targetedStillPresent = (snap.targetedCodes || [])
+    .filter(c => oldCodes.has(c) && newCodes.has(c))
+    .map(c => (newIssues.find(i => i.code === c) || {}).title || c);
+  const hasRebound = snap.verifiedPersisted === false || targetedStillPresent.length > 0;
+
   const recoveredEps = [];
   for (const ep of (newReport.endpoints || [])) {
     const prev = snap.epMap[ep.id || ep.url];
@@ -1485,18 +1569,29 @@ function renderRepairOutcomeIfPending(newReport) {
     ? `健康评分：${snap.score} → ${newScore}（${scoreDiff >= 0 ? "+" + scoreDiff : scoreDiff} 分）`
     : `异常数：${oldCodes.size} → ${newCodes.size}`;
   const details = [];
+  if (hasRebound) {
+    if (targetedStillPresent.length) {
+      details.push(`刚修复的目标项在复检时仍存在（疑似被回写反弹）：${targetedStillPresent.slice(0, 3).join("；")}`);
+    } else if (snap.revertedNote) {
+      details.push(snap.revertedNote);
+    }
+    details.push("常见元凶：运行中的代理客户端自动回写注册表、后台第三方网络守护进程/计划任务、或 HKLM 系统级变量覆盖；建议先排查「同步客户端配置」或检查开机自启/计划任务。");
+  }
   if (resolved.length) details.push(`已消除 ${resolved.length} 项问题：${resolved.slice(0, 3).map(x => x.title).join("；")}`);
   if (recoveredEps.length) details.push(`恢复通畅端点：${recoveredEps.slice(0, 3).join("、")}`);
+  if (newlyAppeared.length) details.push(`新检出 ${newlyAppeared.length} 项：${newlyAppeared.slice(0, 2).map(x => x.title).join("；")}`);
   if (!details.length) details.push(newCodes.size === 0 ? "所有网络层与软件已恢复绿灯健康状态。" : `当前仍余 ${newCodes.size} 项（多为代理客户端内部规则或节点问题，可按指引处理）。`);
 
+  const titlePrefix = hasRebound ? "⚠️ 检测到修复项被外部程序覆写反弹" : "📊 修复前后对比战报";
   const html = `
     <div style="min-width:0; flex:1;">
-      <strong>📊 修复前后对比战报 · ${escapeHtml(scorePart)}</strong>
+      <strong>${escapeHtml(titlePrefix)} · ${escapeHtml(scorePart)}</strong>
       <div class="muted" style="margin-top:4px;">${escapeHtml(details.join(" ｜ "))}</div>
     </div>
     <button type="button" class="small secondary" data-act="dismiss-outcome">收起战报</button>
   `;
   for (const box of boxes) {
+    box.classList.toggle("rebound", hasRebound);
     box.style.display = "flex";
     box.innerHTML = html;
   }
@@ -1517,7 +1612,7 @@ async function repointProxyNow(portNum, protocol = "auto") {
     message: `确定先自动备份当前 WinINet 设置，再将系统代理切换至经确认正在监听的 127.0.0.1:${port} 吗？\n\n若后续不满意，可随时在「3. 一键安全修复」下方还原点一键回滚。`,
   });
   if (!ok) return;
-  capturePreRepairSnapshot();
+  capturePreRepairSnapshot(["ORPHAN_PROXY", "EMPTY_PROXY_SERVER", "PROXY_PORT_MISMATCH", "ORPHAN_PAC"], "切换代理端口");
   state.repairBusy = true;
   try {
     const r = await api("/api/repair/repoint-proxy", {
@@ -1525,9 +1620,8 @@ async function repointProxyNow(portNum, protocol = "auto") {
       body: JSON.stringify({ port, protocol }),
     });
     if (r.backups) { state.backups = r.backups; renderBackups(); }
-    if (!r.changed || r.blocked) state.preRepairSnapshot = null;
-    state.lastRepairNote = r.changed ? `已将系统代理安全切至存活端口 ${r.proxy_server || ("127.0.0.1:" + port)}` : (r.message || "");
-    toast(r.message, r.ok ? "ok" : "warn");
+    const tone = applyRepairOutcomeMeta(r, `已将系统代理安全切至存活端口 ${r.proxy_server || ("127.0.0.1:" + port)}`);
+    toast(r.message, tone);
     await runScan(false);
   } catch (e) {
     state.preRepairSnapshot = null;
@@ -1628,9 +1722,8 @@ async function switchEndpointRouteNow(appId, epId, targetRoute, hostHint, btnEl)
       state.backups = r.backups;
       renderBackups();
     }
-    if (!r.changed || r.blocked) state.preRepairSnapshot = null;
-    state.lastRepairNote = r.message || "";
-    toast(r.message, r.ok && !r.blocked ? (r.needs_proxy_enable ? "warn" : "ok") : "warn");
+    const tone = applyRepairOutcomeMeta(r, r.message || "");
+    toast(r.message, tone === "warn" || r.needs_proxy_enable ? "warn" : "ok");
     if (r.ok && !r.blocked) {
       await runScan(false);
     }
@@ -1796,7 +1889,7 @@ async function openSwitchProxyPortModal() {
       setStatus("端口号必须是 1024 ~ 65535 之间的整数。", "bad");
       return;
     }
-    capturePreRepairSnapshot();
+    capturePreRepairSnapshot(["ORPHAN_PROXY", "EMPTY_PROXY_SERVER", "PROXY_PORT_MISMATCH", "ORPHAN_PAC"], "切换代理端口");
     state.repairBusy = true;
     applyBtn.disabled = true;
     applyBtn.textContent = "校验并切换中...";
@@ -1815,10 +1908,9 @@ async function openSwitchProxyPortModal() {
         toast(r.message || "端口未监听", "warn");
         return;
       }
-      if (!r.changed) state.preRepairSnapshot = null;
-      state.lastRepairNote = r.message || "";
+      const tone = applyRepairOutcomeMeta(r, r.message || "");
       finish();
-      toast(r.message, "ok");
+      toast(r.message, tone);
       await runScan(false);
     } catch (e) {
       state.preRepairSnapshot = null;
@@ -2133,6 +2225,7 @@ async function renderCompletedDiagnostics(d, streamed = false) {
   renderTopology(d, { animate: !streamed });
   triggerOverviewWaterfall();
   renderRepairChecklist(d);
+  renderAutoFixButton(d.auto_fixes);
   renderClientDriftPanel(d);
   renderRepairOutcomeIfPending(d);
   renderRepairGuideBanner(d);
@@ -2234,6 +2327,7 @@ async function runScan(deep = false) {
           if (mySeq !== state.scanSeq) return;
           clearScanTimers();
           if (!e || e.name !== "AbortError") {
+            state.preRepairSnapshot = null;
             setTopoStageBadge("体检失败", "b-bad");
             toast(e ? e.message : "诊断失败");
           }
@@ -2294,6 +2388,7 @@ async function runScan(deep = false) {
         closeEs();
         const p = safeParse(ev.data);
         clearScanTimers();
+        state.preRepairSnapshot = null;
         setTopoStageBadge("体检失败", "b-bad");
         toast((p && p.error) || "诊断流返回错误");
         finishButtons();
@@ -2347,6 +2442,7 @@ async function runScan(deep = false) {
     if (mySeq !== state.scanSeq) return;
     clearScanTimers();
     if (e && e.name === "AbortError") return;
+    state.preRepairSnapshot = null;
     setTopoStageBadge("体检失败", "b-bad");
     toast(e.message);
   } finally {
@@ -2923,6 +3019,7 @@ async function syncClientBypassNow(clientName) {
     return;
   }
 
+  capturePreRepairSnapshot(["CLIENT_CONFIG_DRIFT"], `同步 ${preview.client} 配置`);
   try {
     const r = await api("/api/clients/sync-bypass", {
       method: "POST",
@@ -2933,18 +3030,31 @@ async function syncClientBypassNow(clientName) {
       }),
     });
     if (r.backups) { state.backups = r.backups; renderBackups(); }
-    state.lastRepairNote = r.changed
-      ? `已无损写入「${r.client}」(+${(r.added || []).length} / -${(r.removed || []).length} 条，备份 ${r.backup_filename || "已保存"})`
-      : (r.message || "无需更改");
-    toast(r.message || state.lastRepairNote, "ok");
+    const tone = applyRepairOutcomeMeta(
+      r,
+      `已无损写入「${r.client}」(+${(r.added || []).length} / -${(r.removed || []).length} 条，备份 ${r.backup_filename || "已保存"})`,
+    );
+    toast(r.message || state.lastRepairNote, tone);
     await refreshAuditLogs();
     if (r.restarted) {
-      await new Promise(resolve => setTimeout(resolve, 2500));
+      // 轮询等待客户端拉起并恢复监听代理端口（最多 8 秒），避免硬编码 2.5s 导致误报端口未就绪
+      const deadline = Date.now() + 8000;
+      await new Promise(resolve => setTimeout(resolve, 1200));
+      while (Date.now() < deadline) {
+        try {
+          const pp = await api("/api/proxy-ports");
+          if ((pp && pp.port_alive) || (pp && Array.isArray(pp.discovered_ports) && pp.discovered_ports.length > 0)) {
+            break;
+          }
+        } catch (_) {}
+        await new Promise(resolve => setTimeout(resolve, 800));
+      }
     }
     await runScan(false);
     const guide = renderRepairGuideBanner(state.report);
     if (guide) setTimeout(() => spotlightRepairTarget(guide.cardId, guide.btnSelector), 40);
   } catch (e) {
+    state.preRepairSnapshot = null;
     toast(e.message, "bad");
   } finally {
     state.repairBusy = false;
@@ -3177,7 +3287,7 @@ async function runSelectedRepairPlan() {
     message: `以下操作修改前均会自动在 backups/ 生成还原点：\n\n${preview}`,
   });
   if (!ok) return;
-  capturePreRepairSnapshot();
+  capturePreRepairSnapshot(_issueCodesForActions(checked), "勾选安全修复");
   const execBtn = document.getElementById("btnRunSelectedRepairs");
   state.repairBusy = true;
   if (execBtn) execBtn.disabled = true;
@@ -3187,9 +3297,8 @@ async function runSelectedRepairPlan() {
       body: JSON.stringify({ report: state.report, actions: checked }),
     });
     if (res.backups) { state.backups = res.backups; renderBackups(); }
-    if (!res.changed || res.blocked) state.preRepairSnapshot = null;
-    state.lastRepairNote = res.changed ? "已执行勾选的安全修复并自动备份" : (res.message || "");
-    toast(res.message);
+    const tone = applyRepairOutcomeMeta(res, "已执行勾选的安全修复并自动备份");
+    toast(res.message, tone);
     await runScan(false);
     const guide = renderRepairGuideBanner(state.report);
     if (guide) setTimeout(() => spotlightRepairTarget(guide.cardId, guide.btnSelector), 40);
@@ -3396,16 +3505,19 @@ async function clearDeadEnv() {
     message: "确认扫描并仅清理指向死端口的用户环境变量代理吗？（清理前会自动备份到 backups/）",
   });
   if (!ok) return;
+  capturePreRepairSnapshot(["DEAD_ENV_PROXY"], "清理环境变量代理");
   state.repairBusy = true;
   try {
     const r = await api("/api/repair/clear-dead-env", { method: "POST", body: JSON.stringify({}) });
     if (r.backups) { state.backups = r.backups; renderBackups(); }
-    state.lastRepairNote = r.changed
-      ? "失效环境变量已备份清理：请重开新命令行窗口后再运行 git / pip 验证"
-      : (r.message || "");
-    toast(r.message);
+    const tone = applyRepairOutcomeMeta(
+      r,
+      "失效环境变量已备份清理：请重开新命令行窗口后再运行 git / pip 验证",
+    );
+    toast(r.message, tone);
     await runScan(false);
   } catch (e) {
+    state.preRepairSnapshot = null;
     toast(e.message);
   } finally {
     state.repairBusy = false;
@@ -3478,14 +3590,16 @@ async function disableWpadNow() {
     message: "确定先自动备份当前 WinINet 设置，再关闭「自动检测代理设置 (AutoDetect=0)」吗？\n\n这不会影响常规代理端口或 PAC 脚本，如后续需要可随时从下方备份一键还原。",
   });
   if (!ok) return;
+  capturePreRepairSnapshot(["WPAD_AUTO_DETECT_ON"], "关闭 WPAD 自动检测");
   state.repairBusy = true;
   try {
     const r = await api("/api/repair/disable-wpad", { method: "POST", body: JSON.stringify({}) });
     if (r.backups) { state.backups = r.backups; renderBackups(); }
-    state.lastRepairNote = r.changed ? "已备份并关闭 Windows WPAD 自动检测" : (r.message || "");
-    toast(r.message);
+    const tone = applyRepairOutcomeMeta(r, "已备份并关闭 Windows WPAD 自动检测");
+    toast(r.message, tone);
     await runScan(false);
   } catch (e) {
+    state.preRepairSnapshot = null;
     toast(e.message);
   } finally {
     state.repairBusy = false;
@@ -3508,6 +3622,7 @@ async function addCustomBypassNow() {
     message: `确定先自动备份当前 ProxyOverride，再追加以下直连规则吗？\n\n${raw}`,
   });
   if (!ok) return;
+  capturePreRepairSnapshot([], "追加自定义直连规则");
   state.repairBusy = true;
   try {
     const r = await api("/api/repair/add-bypass", {
@@ -3515,11 +3630,12 @@ async function addCustomBypassNow() {
       body: JSON.stringify({ domains: raw }),
     });
     if (r.backups) { state.backups = r.backups; renderBackups(); }
-    if (r.changed && inp) inp.value = "";
-    state.lastRepairNote = r.changed ? `已追加自定义直连白名单 (${(r.added || []).join(", ")})` : (r.message || "");
-    toast(r.message);
+    if (r.changed && r.verified_persisted !== false && inp) inp.value = "";
+    const tone = applyRepairOutcomeMeta(r, `已追加自定义直连白名单 (${(r.added || []).join(", ")})`);
+    toast(r.message, tone);
     await runScan(false);
   } catch (e) {
+    state.preRepairSnapshot = null;
     toast(e.message, "bad");
   } finally {
     state.repairBusy = false;
@@ -3931,14 +4047,13 @@ async function clearOrphan() {
     message: "确定检查并清理失效的残留代理开关吗？（如果你正在正常使用加速软件，系统会自动拦截，不会误关）",
   });
   if (!ok) return;
-  capturePreRepairSnapshot();
+  capturePreRepairSnapshot(["ORPHAN_PROXY", "EMPTY_PROXY_SERVER", "ORPHAN_PAC"], "清理失效代理开关");
   state.repairBusy = true;
   try {
     const r = await api("/api/repair/clear-orphan-proxy", { method: "POST", body: JSON.stringify({ force: false }) });
     if (r.backups) { state.backups = r.backups; renderBackups(); }
-    if (!r.changed || r.blocked) state.preRepairSnapshot = null;
-    state.lastRepairNote = r.changed ? "失效系统代理/PAC 开关已安全关闭" : (r.message || "");
-    toast(r.message);
+    const tone = applyRepairOutcomeMeta(r, "失效系统代理/PAC 开关已安全关闭");
+    toast(r.message, tone);
     await runScan(false);
   } catch (e) {
     state.preRepairSnapshot = null;
@@ -3958,14 +4073,13 @@ async function syncOverride() {
     message: "确定自动备份当前设置，并把已选软件的直连优化白名单写入系统吗？",
   });
   if (!ok) return;
-  capturePreRepairSnapshot();
+  capturePreRepairSnapshot(["MISSING_BYPASS", "DANGEROUS_BYPASS"], "同步系统直连白名单");
   state.repairBusy = true;
   try {
     const r = await api("/api/repair/sync-override", { method: "POST", body: JSON.stringify({}) });
     if (r.backups) { state.backups = r.backups; renderBackups(); }
-    if (!r.changed || r.blocked) state.preRepairSnapshot = null;
-    state.lastRepairNote = r.changed ? "系统直连白名单已更新并备份" : (r.message || "");
-    toast(r.message);
+    const tone = applyRepairOutcomeMeta(r, "系统直连白名单已更新并备份");
+    toast(r.message, tone);
     await runScan(false);
     const guide = renderRepairGuideBanner(state.report);
     if (guide) setTimeout(() => spotlightRepairTarget(guide.cardId, guide.btnSelector), 40);
@@ -3987,13 +4101,16 @@ async function restoreBackup(filename) {
     message: `确定要将系统代理 / 环境变量还原到备份：\n${filename} 吗？`,
   });
   if (!ok) return;
+  capturePreRepairSnapshot([], `还原备份 ${filename}`);
   state.repairBusy = true;
   try {
     const r = await api("/api/repair/restore", { method: "POST", body: JSON.stringify({ filename }) });
     if (r.backups) { state.backups = r.backups; renderBackups(); }
-    toast(r.message);
+    state.lastRepairNote = r.ok ? `已还原快照 ${filename}` : "";
+    toast(r.message, r.ok ? "ok" : "warn");
     await runScan(false);
   } catch (e) {
+    state.preRepairSnapshot = null;
     toast(e.message);
   } finally {
     state.repairBusy = false;
@@ -4612,7 +4729,7 @@ async function runAutoFix() {
     message: `确定要自动执行以下安全修复吗？（修改前会自动在 backups/ 保留还原点）\n\n${preview || "按当前体检结果执行安全优化"}`,
   });
   if (!ok) return;
-  capturePreRepairSnapshot();
+  capturePreRepairSnapshot(_issueCodesForActions(fixes.map(f => f.id)), "一键自动安全修复");
   state.repairBusy = true;
   try {
     const res = await api("/api/repair/auto-fix", {
@@ -4620,9 +4737,8 @@ async function runAutoFix() {
       body: JSON.stringify({ report: state.report }),
     });
     if (res.backups) { state.backups = res.backups; renderBackups(); }
-    if (!res.changed || res.blocked) state.preRepairSnapshot = null;
-    state.lastRepairNote = res.changed ? "已执行一键安全修复并自动备份" : (res.message || "");
-    toast(res.message);
+    const tone = applyRepairOutcomeMeta(res, "已执行一键安全修复并自动备份");
+    toast(res.message, tone);
     await runScan(false);
     // 如果当前停留在 AI 问诊页，顺便刷新一下本地大白话结论
     if (document.getElementById("tab-ai").classList.contains("active")) {
@@ -5372,15 +5488,17 @@ async function runAiLookupForApp(triggerBtn = null) {
 
 async function flushDnsNow() {
   if (state.repairBusy) { toast("正在执行修复操作，请稍候..."); return; }
+  capturePreRepairSnapshot(["STALE_FAKE_IP_DNS"], "刷新本地 DNS 缓存");
   state.repairBusy = true;
   try {
     const r = await api("/api/repair/flush-dns", { method: "POST", body: JSON.stringify({}) });
-    state.lastRepairNote = r.message || "系统 DNS 缓存已刷新";
-    toast(state.lastRepairNote);
+    const tone = applyRepairOutcomeMeta(r, r.message || "系统 DNS 缓存已刷新");
+    toast(r.message || "系统 DNS 缓存已刷新", tone);
     await runScan(false);
     const guide = renderRepairGuideBanner(state.report);
     if (guide) setTimeout(() => spotlightRepairTarget(guide.cardId, guide.btnSelector), 40);
   } catch (e) {
+    state.preRepairSnapshot = null;
     toast(e.message);
   } finally {
     state.repairBusy = false;
@@ -5397,18 +5515,21 @@ async function applyIntranetBypass() {
     message: "确定将常见校园网 / 内网 / 局域网段写入系统代理直连白名单（含自动备份）吗？",
   });
   if (!ok) return;
+  capturePreRepairSnapshot([], "追加校园网/内网直连规则");
   state.repairBusy = true;
   try {
     const r = await api("/api/repair/apply-intranet-bypass", { method: "POST", body: JSON.stringify({}) });
     if (r.backups) { state.backups = r.backups; renderBackups(); }
-    state.lastRepairNote = r.changed
-      ? `已追加 ${Array.isArray(r.added) ? r.added.length : 0} 条校园网/内网直连规则`
-      : (r.message || "校园网/内网直连白名单已存在");
-    toast(r.message || state.lastRepairNote);
+    const tone = applyRepairOutcomeMeta(
+      r,
+      `已追加 ${Array.isArray(r.added) ? r.added.length : 0} 条校园网/内网直连规则`,
+    );
+    toast(r.message || state.lastRepairNote || "校园网/内网直连白名单已处理", tone);
     await runScan(false);
     const guide = renderRepairGuideBanner(state.report);
     if (guide) setTimeout(() => spotlightRepairTarget(guide.cardId, guide.btnSelector), 40);
   } catch (e) {
+    state.preRepairSnapshot = null;
     toast(e.message);
   } finally {
     state.repairBusy = false;
@@ -5674,14 +5795,16 @@ async function clearCaEnvNow() {
     message: "确定先自动备份，再清除指向不存在文件路径的 TLS / CA 证书环境变量吗？",
   });
   if (!ok) return;
+  capturePreRepairSnapshot(["CA_ENV_CONFLICT"], "清理失效 CA 证书变量");
   state.repairBusy = true;
   try {
     const r = await api("/api/repair/clear-ca-env", { method: "POST", body: JSON.stringify({}) });
     if (r.backups) { state.backups = r.backups; renderBackups(); }
-    state.lastRepairNote = r.message || "CA 环境变量清理完成";
-    toast(state.lastRepairNote);
+    const tone = applyRepairOutcomeMeta(r, r.message || "CA 环境变量清理完成");
+    toast(r.message || "CA 环境变量清理完成", tone);
     await runScan(false);
   } catch (e) {
+    state.preRepairSnapshot = null;
     toast(e.message);
   } finally {
     state.repairBusy = false;
@@ -5698,14 +5821,16 @@ async function clearDevToolNow() {
     message: "确定先自动备份，再移除确认失效的全局 Git / ~/.npmrc 死端口代理配置吗？",
   });
   if (!ok) return;
+  capturePreRepairSnapshot(["DEAD_DEV_TOOL_PROXY"], "清理 Git/npm 死代理");
   state.repairBusy = true;
   try {
     const r = await api("/api/repair/clear-dev-tool", { method: "POST", body: JSON.stringify({}) });
     if (r.backups) { state.backups = r.backups; renderBackups(); }
-    state.lastRepairNote = r.message || "Git / npm 死代理清理完成";
-    toast(state.lastRepairNote);
+    const tone = applyRepairOutcomeMeta(r, r.message || "Git / npm 死代理清理完成");
+    toast(r.message || "Git / npm 死代理清理完成", tone);
     await runScan(false);
   } catch (e) {
+    state.preRepairSnapshot = null;
     toast(e.message);
   } finally {
     state.repairBusy = false;
@@ -5720,8 +5845,11 @@ function dispatchUiAction(el, ev) {
   switch (act) {
     case "switch-tab": return switchTab(arg, document.querySelectorAll(".nav-btn")[tabs.indexOf(arg)]);
     case "toggle-theme": return toggleTheme();
-    case "run-scan": return runScan(arg === "1");
+    case "run-scan":
+      state.lastRepairNote = "";
+      return runScan(arg === "1");
     case "deep-scan-overview":
+      state.lastRepairNote = "";
       switchTab("overview", document.querySelectorAll(".nav-btn")[0]);
       return runScan(true);
     case "copy-share-card": return copyShareCard(el);

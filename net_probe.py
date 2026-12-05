@@ -254,7 +254,7 @@ def _shared_ssl_context() -> ssl.SSLContext:
 _NET_BASE_CACHE_LOCK = threading.Lock()
 _NET_BASE_CACHE_TS: float = 0.0
 _NET_BASE_CACHE_VAL: Optional[dict[str, Any]] = None
-_NET_BASE_CACHE_TTL_SEC: float = 12.0
+_NET_BASE_CACHE_TTL_SEC: float = 2.0
 
 
 def mask_user_path(path: Path | str) -> str:
@@ -380,13 +380,29 @@ def read_wininet_registry() -> dict[str, Any]:
                 except FileNotFoundError:
                     return default
 
+            auto_detect_val = int(_get("AutoDetect", 0) or 0)
+            # Windows 10/11 真正的「自动检测设置(WPAD)」开关保存在 Connections\DefaultConnectionSettings 的 flags 位 0x08
+            try:
+                with winreg.OpenKey(
+                    winreg.HKEY_CURRENT_USER,
+                    rf"{WININET_REG_PATH}\Connections",
+                    0,
+                    winreg.KEY_READ,
+                ) as conn_key:
+                    dcs_blob, _ = winreg.QueryValueEx(conn_key, "DefaultConnectionSettings")
+                    if isinstance(dcs_blob, (bytes, bytearray)) and len(dcs_blob) >= 12:
+                        flags = int.from_bytes(dcs_blob[8:12], "little")
+                        auto_detect_val = 1 if (flags & 0x08) else 0
+            except OSError:
+                pass
+
             return {
                 "supported": True,
-                "proxy_enable": int(_get("ProxyEnable", 0) or 0),
+                "proxy_enable": 1 if int(_get("ProxyEnable", 0) or 0) != 0 else 0,
                 "proxy_server": str(_get("ProxyServer", "") or ""),
                 "proxy_override": str(_get("ProxyOverride", "") or ""),
                 "auto_config_url": str(_get("AutoConfigURL", "") or ""),
-                "auto_detect": int(_get("AutoDetect", 0) or 0),
+                "auto_detect": auto_detect_val,
             }
     except OSError as exc:
         return {
@@ -604,10 +620,39 @@ def inspect_winhttp_proxy(tcp_checker: Callable[[str, int], bool] = check_tcp_li
         return {"enabled": False, "proxy_server": "", "bypass_list": "", "orphan": False, "error": str(exc)}
 
 
+def _read_system_env_vars(target_keys: Iterable[str]) -> dict[str, str]:
+    """只读读取 HKLM 系统级环境变量（免管理员权限），区分用户级/系统级/当前进程来源。"""
+    if winreg is None:
+        return {}
+    wanted_upper = {str(k).upper() for k in target_keys}
+    found: dict[str, str] = {}
+    try:
+        with winreg.OpenKey(
+            winreg.HKEY_LOCAL_MACHINE,
+            r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment",
+            0,
+            winreg.KEY_READ,
+        ) as key:
+            idx = 0
+            while True:
+                try:
+                    name, val, _ = winreg.EnumValue(key, idx)
+                    idx += 1
+                except OSError:
+                    break
+                up = str(name).upper()
+                if up in wanted_upper and str(val or "").strip() and up not in found:
+                    found[up] = str(val).strip()
+    except OSError:
+        pass
+    return found
+
+
 def inspect_env_proxies(tcp_checker: Callable[[str, int], bool] = check_tcp_listen) -> dict[str, Any]:
-    """第 3 层：检查终端与开发工具依赖的环境变量代理（HKCU 注册表优先，辅以当前进程环境）。"""
+    """第 3 层：检查终端与开发工具依赖的环境变量代理（区分 HKCU 用户级 / HKLM 系统级 / 当前进程环境）。"""
     keys = ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"]
     found: dict[str, str] = {}
+    sources: dict[str, str] = {}
 
     if winreg is not None:
         try:
@@ -622,17 +667,28 @@ def inspect_env_proxies(tcp_checker: Callable[[str, int], bool] = check_tcp_list
                     up = str(name).upper()
                     if up in keys and str(val or "").strip() and up not in found:
                         found[up] = str(val).strip()
+                        sources[up] = "hkcu"
         except OSError:
             pass
+
+    sys_env = _read_system_env_vars(keys)
+    for k, v in sys_env.items():
+        if k not in found:
+            found[k] = v
+            sources[k] = "hklm"
 
     for k in keys:
         if k not in found:
             val = os.environ.get(k) or os.environ.get(k.lower())
             if val:
                 found[k] = val
+                sources[k] = "process"
 
     cred_re = re.compile(r"((?:https?|socks5h?)://)([^:@/\s]+):([^@/\s]+)@", re.IGNORECASE)
     dead_vars: list[str] = []
+    hkcu_dead_vars: list[str] = []
+    system_dead_vars: list[str] = []
+    process_dead_vars: list[str] = []
     safe_vars: dict[str, str] = {}
     for k, raw_val in found.items():
         safe_val = cred_re.sub(r"\1***:***@", str(raw_val))
@@ -640,13 +696,28 @@ def inspect_env_proxies(tcp_checker: Callable[[str, int], bool] = check_tcp_list
         if k in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
             h, p = parse_proxy_host_port(raw_val)
             if h and p and not tcp_checker(h, p):
-                dead_vars.append(f"{k}={safe_val}")
+                label = f"{k}={safe_val}"
+                dead_vars.append(label)
+                src = sources.get(k, "process")
+                if src == "hkcu":
+                    hkcu_dead_vars.append(label)
+                elif src == "hklm":
+                    system_dead_vars.append(label)
+                else:
+                    process_dead_vars.append(label)
 
-    return {"vars": safe_vars, "dead_vars": dead_vars}
+    return {
+        "vars": safe_vars,
+        "sources": sources,
+        "dead_vars": dead_vars,
+        "hkcu_dead_vars": hkcu_dead_vars,
+        "system_dead_vars": system_dead_vars,
+        "process_dead_vars": process_dead_vars,
+    }
 
 
 def _read_global_git_proxies_fast() -> Optional[dict[str, str]]:
-    """纯 Python 解析 ~/.gitconfig 中的 [http]/[https] proxy，无 [include] 时免拉起 git 子进程（~0.3ms）。"""
+    """纯 Python 解析 ~/.gitconfig 与 XDG git/config 中的 [http]/[https] proxy，无 [include] 时免拉起 git 子进程（~0.3ms）。"""
     candidates = [Path.home() / ".gitconfig"]
     xdg = os.environ.get("XDG_CONFIG_HOME")
     if xdg:
@@ -657,8 +728,8 @@ def _read_global_git_proxies_fast() -> Optional[dict[str, str]]:
     if not existing:
         return {}
     result: dict[str, str] = {}
-    section = ""
     for cfg_path in existing:
+        section = ""
         try:
             text = cfg_path.read_text(encoding="utf-8", errors="ignore")
         except OSError:
@@ -733,6 +804,7 @@ def inspect_dev_tool_proxies(
                 if not clean or clean.startswith(("#", ";")) or "=" not in clean:
                     continue
                 k, v = [x.strip() for x in clean.split("=", 1)]
+                v = v.strip().strip('"').strip("'")
                 if k.lower() in ("proxy", "https-proxy") and v and v.lower() != "null":
                     safe_val = _CRED_MASK_RE.sub(r"\1***:***@", v)
                     h, p = parse_proxy_host_port(v)
@@ -844,13 +916,15 @@ def inspect_ca_env_conflicts(
     env_vars: Optional[dict[str, str]] = None,
     path_exists: Callable[[str], bool] = os.path.exists,
 ) -> dict[str, Any]:
-    """第 2b 层：检查命令行 TLS/CA 证书环境变量是否指向已删除或失效的证书文件。"""
+    """第 2b 层：检查命令行 TLS/CA 证书环境变量是否指向已删除或失效的证书文件（标注 HKCU/HKLM/进程来源）。"""
     target_keys = ("SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "NODE_EXTRA_CA_CERTS", "GIT_SSL_CAINFO", "CURL_CA_BUNDLE")
     merged: dict[str, str] = {}
+    sources: dict[str, str] = {}
     if env_vars is not None:
         for k, v in env_vars.items():
             if k.upper() in target_keys and str(v or "").strip():
                 merged[k.upper()] = str(v).strip()
+                sources[k.upper()] = "hkcu"
     else:
         if winreg is not None:
             try:
@@ -865,19 +939,26 @@ def inspect_ca_env_conflicts(
                         up = str(name).upper()
                         if up in target_keys and str(val or "").strip() and up not in merged:
                             merged[up] = str(val).strip()
+                            sources[up] = "hkcu"
             except OSError:
                 pass
+        sys_ca = _read_system_env_vars(target_keys)
+        for k, v in sys_ca.items():
+            if k not in merged:
+                merged[k] = v
+                sources[k] = "hklm"
         for k in target_keys:
             if k not in merged:
                 pv = (os.environ.get(k) or os.environ.get(k.lower()) or "").strip()
                 if pv:
                     merged[k] = pv
+                    sources[k] = "process"
 
     broken: list[dict[str, str]] = []
     valid: list[dict[str, str]] = []
     for k, raw_path in merged.items():
         expanded = os.path.expandvars(raw_path)
-        item = {"key": k, "path": mask_user_path(raw_path)}
+        item = {"key": k, "path": mask_user_path(raw_path), "source": sources.get(k, "process")}
         if not path_exists(expanded):
             broken.append(item)
         else:
@@ -1294,7 +1375,11 @@ def inspect_tun_adapters() -> dict[str, Any]:
     """第 4a 层：检测是否存在激活状态的虚拟 TUN 网卡（优先 Win32 GetAdaptersAddresses）。"""
     native_adapters = win32_net.get_adapters_snapshot()
     if native_adapters is not None:
-        keywords = ("wintun", "clash", "mihomo", "sing-box", "singbox", "flclash", "utun", "nekobox")
+        keywords = (
+            "wintun", "clash", "mihomo", "sing-box", "singbox", "flclash",
+            "cutecloud", "utun", "nekobox", "v2ray", "wireguard", "tailscale",
+            "tap-windows", "meta",
+        )
         ignore_kw = ("teredo", "6to4", "isatap", "tunneling")
         detected: list[dict[str, str]] = []
         for a in native_adapters:
@@ -1409,11 +1494,13 @@ def inspect_flutter_clash_config(
                     net_props = json.loads(net_props)
 
         bypass_list: list[str] = []
+        has_bypass_field = False
         if isinstance(net_props, dict) and isinstance(net_props.get("bypassDomain"), list):
+            has_bypass_field = True
             bypass_list = [str(x) for x in net_props["bypassDomain"]]
-        bypass_set = {x.lower() for x in bypass_list}
-        missing = [d for d in required_bypass if d.lower() not in bypass_set] if bypass_list else []
-        dangerous = [d for d in forbidden_bypass if d.lower() in bypass_set]
+        ov_health = analyze_override_health(bypass_list, required_bypass, forbidden_bypass)
+        missing = ov_health["missing_required"] if has_bypass_field else []
+        dangerous = ov_health["dangerous_bypass"] if has_bypass_field else []
         return {
             "found": True,
             "client": client_name,
@@ -1442,14 +1529,25 @@ def inspect_yaml_proxy_config(
             loaded = yaml.safe_load(raw)
             if isinstance(loaded, dict):
                 parsed = loaded
-        bypass_raw = parsed.get("system_proxy_bypass") or parsed.get("bypass") or ""
+        sys_proxy_sec = parsed.get("sysProxy") if isinstance(parsed.get("sysProxy"), dict) else None
+        has_bypass_field = (
+            "system_proxy_bypass" in parsed
+            or "bypass" in parsed
+            or (sys_proxy_sec is not None and "bypass" in sys_proxy_sec)
+        )
+        if "system_proxy_bypass" in parsed:
+            bypass_raw = parsed.get("system_proxy_bypass")
+        elif sys_proxy_sec is not None and "bypass" in sys_proxy_sec:
+            bypass_raw = sys_proxy_sec.get("bypass")
+        else:
+            bypass_raw = parsed.get("bypass") or ""
         if isinstance(bypass_raw, list):
             bypass_list = [str(x) for x in bypass_raw]
         else:
-            bypass_list = split_proxy_override(str(bypass_raw))
-        bypass_set = {x.lower() for x in bypass_list}
-        missing = [d for d in required_bypass if d.lower() not in bypass_set] if bypass_list else []
-        dangerous = [d for d in forbidden_bypass if d.lower() in bypass_set]
+            bypass_list = split_proxy_override(str(bypass_raw or ""))
+        ov_health = analyze_override_health(bypass_list, required_bypass, forbidden_bypass)
+        missing = ov_health["missing_required"] if has_bypass_field else []
+        dangerous = ov_health["dangerous_bypass"] if has_bypass_field else []
         tun_section = parsed.get("tun")
         tun_sub_enable = bool(tun_section.get("enable", False)) if isinstance(tun_section, dict) else False
         return {
@@ -1478,12 +1576,21 @@ def inspect_v2rayn_config(
         data = json.loads(json_path.read_text(encoding="utf-8", errors="replace"))
         if not isinstance(data, dict):
             return {"found": True, "client": client_name, "path": mask_user_path(json_path), "error": "配置 JSON 顶层非对象"}
+        sys_proxy_item = data.get("systemProxyItem") if isinstance(data.get("systemProxyItem"), dict) else None
         sys_proxy_type = data.get("sysProxyType")
-        exceptions = str(data.get("systemProxyExceptions") or "")
+        if sys_proxy_type is None and sys_proxy_item is not None:
+            sys_proxy_type = sys_proxy_item.get("sysProxyType")
+        has_exc = ("systemProxyExceptions" in data) or (sys_proxy_item is not None and "systemProxyExceptions" in sys_proxy_item)
+        if "systemProxyExceptions" in data:
+            exceptions = str(data.get("systemProxyExceptions") or "")
+        elif sys_proxy_item is not None and "systemProxyExceptions" in sys_proxy_item:
+            exceptions = str(sys_proxy_item.get("systemProxyExceptions") or "")
+        else:
+            exceptions = ""
         bypass_list = [x.strip() for x in exceptions.replace(",", ";").split(";") if x.strip()]
-        bypass_set = {x.lower() for x in bypass_list}
-        missing = [d for d in required_bypass if d.lower() not in bypass_set] if bypass_list else []
-        dangerous = [d for d in forbidden_bypass if d.lower() in bypass_set]
+        ov_health = analyze_override_health(bypass_list, required_bypass, forbidden_bypass)
+        missing = ov_health["missing_required"] if has_exc else []
+        dangerous = ov_health["dangerous_bypass"] if has_exc else []
         return {
             "found": True,
             "client": client_name,
@@ -1823,8 +1930,35 @@ def analyze_override_health(
     forbidden_bypass: list[str],
 ) -> dict[str, Any]:
     lower_set = {p.lower() for p in override_patterns}
-    missing = [d for d in required_bypass if d.lower() not in lower_set]
-    dangerous = [d for d in forbidden_bypass if d.lower() in lower_set]
+    forbidden_lower = {d.lower() for d in forbidden_bypass}
+
+    dangerous: list[str] = []
+    seen_danger: set[str] = set()
+    for d in forbidden_bypass:
+        dl = d.lower()
+        if dl in lower_set and dl not in seen_danger:
+            seen_danger.add(dl)
+            dangerous.append(d)
+    # 捕获宽泛通配符（如 *.com / *steampowered* / *）覆盖禁止绕过的具体海外域名
+    concrete_forbidden = [d.lower() for d in forbidden_bypass if "*" not in d]
+    for tok in override_patterns:
+        tl = tok.lower()
+        if tl == "<local>" or tl in seen_danger or "*" not in tl:
+            continue
+        if any(match_proxy_override(f, [tok])[0] for f in concrete_forbidden):
+            seen_danger.add(tl)
+            dangerous.append(tok)
+
+    # 计算通配符覆盖时排除已被判定为危险的通配符（避免 * 等宽泛规则掩盖缺失直连域名）
+    safe_patterns = [p for p in override_patterns if p.lower() not in seen_danger]
+    missing: list[str] = []
+    for d in required_bypass:
+        dl = d.lower()
+        if dl in forbidden_lower or dl in lower_set:
+            continue
+        if "*" not in dl and match_proxy_override(dl, safe_patterns)[0]:
+            continue
+        missing.append(d)
     return {
         "total_rules": len(override_patterns),
         "missing_required": missing,
@@ -1912,7 +2046,7 @@ def iter_diagnostics_events(
         )
 
         wininet = wininet_reader()
-        proxy_enable = int(wininet.get("proxy_enable", 0))
+        proxy_enable = 1 if int(wininet.get("proxy_enable", 0) or 0) != 0 else 0
         raw_proxy_server = str(wininet.get("proxy_server", ""))
         proxy_server = _CRED_MASK_RE.sub(r"\1***:***@", raw_proxy_server)
         override_patterns = split_proxy_override(str(wininet.get("proxy_override", "")))
@@ -1929,7 +2063,7 @@ def iter_diagnostics_events(
                 eff_scheme = "socks5h" if proxy_scheme == "socks5" else proxy_scheme
                 proxy_url = f"{eff_scheme}://{fmt_host}:{port}"
 
-        orphan_proxy = bool(proxy_enable == 1 and host and port and not port_alive)
+        orphan_proxy = bool(proxy_enable == 1 and raw_proxy_server.strip() and not port_alive)
         empty_proxy_server = bool(proxy_enable == 1 and not raw_proxy_server.strip())
 
         orphan_pac = False
@@ -2237,12 +2371,19 @@ def iter_diagnostics_events(
             }
         )
     for cfg in client_configs:
-        if cfg.get("found") and cfg.get("missing_required"):
+        if cfg.get("found") and (cfg.get("missing_required") or cfg.get("dangerous_bypass")):
+            miss_n = len(cfg.get("missing_required") or [])
+            dang_n = len(cfg.get("dangerous_bypass") or [])
+            parts_c: list[str] = []
+            if miss_n:
+                parts_c.append(f"缺失 {miss_n} 项直连域名")
+            if dang_n:
+                parts_c.append(f"含 {dang_n} 项误伤绕过")
             issues.append(
                 {
                     "severity": "warning",
                     "code": "CLIENT_CONFIG_DRIFT",
-                    "title": f"{cfg['client']} 磁盘配置缺失 {len(cfg['missing_required'])} 项分流域名",
+                    "title": f"{cfg['client']} 磁盘配置{'且'.join(parts_c)}",
                     "detail": "代理客户端重启或切换代理模式时可能再次覆盖系统 ProxyOverride。",
                 }
             )

@@ -45,6 +45,7 @@ from config import (
     safe_env_copy,
 )
 from net_probe import (
+    _read_system_env_vars,
     check_running_processes,
     check_tcp_listen,
     discover_local_proxy_ports,
@@ -110,13 +111,109 @@ def _get_user32_dll() -> Any:
         return _USER32_DLL
 
 
-def notify_wininet_changed() -> bool:
-    """广播通知 WinINet 系统代理设置已刷新（OPTION_SETTINGS_CHANGED=39, REFRESH=37）。"""
+def _sync_wininet_per_connection_options() -> bool:
+    """调用 Windows 官方 WinINet INTERNET_OPTION_PER_CONNECTION_OPTION(75) 原子同步 Connections\\DefaultConnectionSettings。"""
+    if sys.platform != "win32" or winreg is None:
+        return False
     try:
+        from ctypes import wintypes
+
+        class _FILETIME(ctypes.Structure):
+            _fields_ = [("dwLowDateTime", wintypes.DWORD), ("dwHighDateTime", wintypes.DWORD)]
+
+        class _OPT_VAL(ctypes.Union):
+            _fields_ = [
+                ("dwValue", wintypes.DWORD),
+                ("pszValue", wintypes.LPWSTR),
+                ("ftValue", _FILETIME),
+            ]
+
+        class _PER_CONN_OPT(ctypes.Structure):
+            _fields_ = [
+                ("dwOption", wintypes.DWORD),
+                ("Value", _OPT_VAL),
+            ]
+
+        class _PER_CONN_OPT_LIST(ctypes.Structure):
+            _fields_ = [
+                ("dwSize", wintypes.DWORD),
+                ("pszConnection", wintypes.LPWSTR),
+                ("dwOptionCount", wintypes.DWORD),
+                ("dwOptionError", wintypes.DWORD),
+                ("pOptions", ctypes.POINTER(_PER_CONN_OPT)),
+            ]
+
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, WININET_REG_PATH, 0, winreg.KEY_READ) as key:
+            def _q(name: str, default: Any = None) -> Any:
+                try:
+                    val, _ = winreg.QueryValueEx(key, name)
+                    return val
+                except FileNotFoundError:
+                    return default
+
+            proxy_enable = 1 if int(_q("ProxyEnable", 0) or 0) != 0 else 0
+            proxy_server = str(_q("ProxyServer", "") or "")
+            proxy_override = str(_q("ProxyOverride", "") or "")
+            auto_config_url = str(_q("AutoConfigURL", "") or "").strip()
+            flat_auto_detect = _q("AutoDetect", None)
+
+        auto_detect = 0
+        if flat_auto_detect is not None:
+            auto_detect = 1 if int(flat_auto_detect or 0) != 0 else 0
+        else:
+            try:
+                with winreg.OpenKey(
+                    winreg.HKEY_CURRENT_USER,
+                    rf"{WININET_REG_PATH}\Connections",
+                    0,
+                    winreg.KEY_READ,
+                ) as ck:
+                    dcs, _ = winreg.QueryValueEx(ck, "DefaultConnectionSettings")
+                    if isinstance(dcs, (bytes, bytearray)) and len(dcs) >= 12:
+                        auto_detect = 1 if (int.from_bytes(dcs[8:12], "little") & 0x08) else 0
+            except OSError:
+                auto_detect = 0
+
+        # PROXY_TYPE_DIRECT(1) | PROXY_TYPE_PROXY(2) | PROXY_TYPE_AUTO_PROXY_URL(4) | PROXY_TYPE_AUTO_DETECT(8)
+        flags = 0x01
+        if proxy_enable and proxy_server.strip():
+            flags |= 0x02
+        if auto_config_url:
+            flags |= 0x04
+        if auto_detect:
+            flags |= 0x08
+
+        opts = (_PER_CONN_OPT * 4)()
+        opts[0].dwOption = 1  # INTERNET_PER_CONNECTION_FLAGS
+        opts[0].Value.dwValue = flags
+        opts[1].dwOption = 2  # INTERNET_PER_CONNECTION_PROXY_SERVER
+        opts[1].Value.pszValue = proxy_server if proxy_server else ""
+        opts[2].dwOption = 3  # INTERNET_PER_CONNECTION_PROXY_BYPASS
+        opts[2].Value.pszValue = proxy_override if proxy_override else ""
+        opts[3].dwOption = 4  # INTERNET_PER_CONNECTION_AUTOCONFIG_URL
+        opts[3].Value.pszValue = auto_config_url if auto_config_url else ""
+
+        opt_list = _PER_CONN_OPT_LIST()
+        opt_list.dwSize = ctypes.sizeof(_PER_CONN_OPT_LIST)
+        opt_list.pszConnection = None
+        opt_list.dwOptionCount = 4
+        opt_list.dwOptionError = 0
+        opt_list.pOptions = opts
+
         wininet = _get_wininet_dll()
-        wininet.InternetSetOptionW(None, 39, None, 0)
-        wininet.InternetSetOptionW(None, 37, None, 0)
-        return True
+        return bool(wininet.InternetSetOptionW(None, 75, ctypes.byref(opt_list), ctypes.sizeof(opt_list)))
+    except Exception:
+        return False
+
+
+def notify_wininet_changed() -> bool:
+    """同步 WinINet Per-Connection 二进制配置并广播通知刷新（OPTION 75 + 39 + 37）。"""
+    try:
+        _sync_wininet_per_connection_options()
+        wininet = _get_wininet_dll()
+        ok1 = bool(wininet.InternetSetOptionW(None, 39, None, 0))
+        ok2 = bool(wininet.InternetSetOptionW(None, 37, None, 0))
+        return bool(ok1 and ok2)
     except (AttributeError, OSError):
         return False
 
@@ -127,6 +224,12 @@ def write_wininet_value(name: str, value: Any, value_type: str = "dword") -> Non
     with winreg.OpenKey(
         winreg.HKEY_CURRENT_USER, WININET_REG_PATH, 0, winreg.KEY_SET_VALUE
     ) as key:
+        if name == "AutoConfigURL" and str(value or "") == "":
+            try:
+                winreg.DeleteValue(key, name)
+            except FileNotFoundError:
+                pass
+            return
         reg_type = winreg.REG_DWORD if value_type == "dword" else winreg.REG_SZ
         winreg.SetValueEx(key, name, 0, reg_type, value)
 
@@ -383,8 +486,10 @@ def read_backup_detail(filename: str, backup_dir: Path = BACKUP_DIR) -> dict[str
 def write_user_env_var(name: str, value: str) -> None:
     if winreg is None:
         raise RuntimeError("当前非 Windows 环境，无法写入用户环境变量")
+    # 含 %VAR% 占位符时按 REG_EXPAND_SZ 写入，防止还原证书/路径变量后环境变量不展开
+    reg_type = winreg.REG_EXPAND_SZ if ("%" in str(value) and str(value).count("%") >= 2) else winreg.REG_SZ
     with winreg.OpenKey(winreg.HKEY_CURRENT_USER, ENV_REG_PATH, 0, winreg.KEY_SET_VALUE) as key:
-        winreg.SetValueEx(key, name, 0, winreg.REG_SZ, value)
+        winreg.SetValueEx(key, name, 0, reg_type, value)
 
 
 def restore_backup(
@@ -437,7 +542,14 @@ def restore_backup(
         target_cfg = Path(raw_target).resolve()
         detected = configs_provider() if configs_provider is not None else detect_known_client_configs()
         allowed_paths = {Path(str(item["path"])).resolve() for item in detected if item.get("path")}
-        if target_cfg not in allowed_paths:
+        # 便携版 v2rayN 在用户关闭后无法通过运行进程反查，若同目录存在 v2rayN.exe 且目标为 guiNConfig.json 允许安全还原
+        is_portable_v2rayn = (
+            config_kind == "v2rayn_json"
+            and target_cfg.name.lower() == "guinconfig.json"
+            and target_cfg.parent.exists()
+            and (target_cfg.parent / "v2rayN.exe").exists()
+        )
+        if target_cfg not in allowed_paths and not is_portable_v2rayn:
             raise ValueError(f"安全拦截：备份目标路径不在本机已识别代理客户端白名单内，已拒绝还原: {safe_name}")
 
         restarted = False
@@ -446,7 +558,7 @@ def restore_backup(
             running_procs = _find_running_flutter_processes(cname, process_checker=process_checker)
             if running_procs:
                 relaunch_exe = _locate_flutter_gui_exe(cname, running_procs, exe_path_finder=exe_path_finder)
-                _stop_client_processes(running_procs, process_stopper=process_stopper)
+                _stop_client_processes(running_procs, process_stopper=process_stopper, process_checker=process_checker)
                 restarted = True
 
         _atomic_write_text(target_cfg, orig_content)
@@ -534,7 +646,7 @@ def clear_orphan_proxy(
 ) -> dict[str, Any]:
     """仅当确认代理端口未监听时清理孤儿 ProxyEnable=1 / 失效本机 PAC，防止误关正常代理。"""
     current = wininet_reader()
-    enable = int(current.get("proxy_enable", 0))
+    enable = 1 if int(current.get("proxy_enable", 0) or 0) != 0 else 0
     server = str(current.get("proxy_server", ""))
     auto_config_url = str(current.get("auto_config_url", "") or "").strip()
     orphan_pac = _is_orphan_pac_url(auto_config_url, tcp_checker)
@@ -563,10 +675,12 @@ def clear_orphan_proxy(
         did_clear_pac = True
     refreshed = notifier()
 
-    # 修后复验：确认未被运行中客户端立即改回
+    # 若使用真实 WinINet，留出短暂异步回写窗口再复验持久化状态
+    if wininet_reader is read_wininet_registry:
+        time.sleep(0.18)
     after = wininet_reader()
     reverted = (
-        (did_disable_proxy and int(after.get("proxy_enable", 0)) == 1)
+        (did_disable_proxy and int(after.get("proxy_enable", 0) or 0) != 0)
         or (did_clear_pac and bool(str(after.get("auto_config_url", "") or "").strip()))
     )
     _append_audit_log(
@@ -627,9 +741,11 @@ def repoint_proxy_to_alive_port(
     current = wininet_reader()
     use_socks = (proto == "socks5") or (proto == "auto" and port_num in SOCKS_ONLY_PROXY_PORTS)
     new_server = f"socks=127.0.0.1:{port_num}" if use_socks else f"127.0.0.1:{port_num}"
-    cur_en = int(current.get("proxy_enable", 0) or 0)
+    cur_en = 1 if int(current.get("proxy_enable", 0) or 0) != 0 else 0
     cur_srv = str(current.get("proxy_server", "") or "").strip()
-    if cur_en == 1 and cur_srv == new_server:
+    cur_pac = str(current.get("auto_config_url", "") or "").strip()
+    orphan_pac = _is_orphan_pac_url(cur_pac, tcp_checker)
+    if cur_en == 1 and cur_srv == new_server and not orphan_pac:
         return {
             "ok": True,
             "changed": False,
@@ -641,15 +757,24 @@ def repoint_proxy_to_alive_port(
     backup_path = _save_backup(current, backup_dir=backup_dir)
     reg_writer("ProxyServer", new_server, "sz")
     reg_writer("ProxyEnable", 1, "dword")
+    if orphan_pac:
+        reg_writer("AutoConfigURL", "", "sz")
     refreshed = notifier()
+    if wininet_reader is read_wininet_registry:
+        time.sleep(0.18)
     after = wininet_reader()
-    persisted = (int(after.get("proxy_enable", 0) or 0) == 1) and (str(after.get("proxy_server", "") or "").strip() == new_server)
+    persisted = (
+        int(after.get("proxy_enable", 0) or 0) != 0
+        and str(after.get("proxy_server", "") or "").strip() == new_server
+        and (not orphan_pac or not str(after.get("auto_config_url", "") or "").strip())
+    )
     _append_audit_log(
         "repoint_proxy_to_alive_port",
-        f"from={cur_srv or '(empty)'} to={new_server} proto={proto} persisted={persisted}",
+        f"from={cur_srv or '(empty)'} to={new_server} proto={proto} pac_cleared={orphan_pac} persisted={persisted}",
         backup_dir=backup_dir,
     )
-    msg = f"已自动备份并将系统代理切换至本机存活端口 {new_server}。"
+    pac_note = "并同步清理了残留失效 PAC 脚本" if orphan_pac else ""
+    msg = f"已自动备份并将系统代理切换至本机存活端口 {new_server}{pac_note}。"
     if not persisted:
         msg += " 注意：检测到写入后被运行中代理软件覆写，请在对应代理软件内确认端口设置。"
     return {
@@ -691,7 +816,7 @@ def switch_endpoint_route(
         raise KeyError(f"未找到 App: {app_id}")
 
     current = wininet_reader()
-    cur_en = int(current.get("proxy_enable", 0) or 0)
+    cur_en = 1 if int(current.get("proxy_enable", 0) or 0) != 0 else 0
     cur_srv = str(current.get("proxy_server", "") or "").strip()
     old_override = str(current.get("proxy_override", "") or "")
     _, cur_host, cur_port = parse_proxy_scheme_host_port(cur_srv)
@@ -788,17 +913,27 @@ def switch_endpoint_route(
     after_port_alive = cur_port_alive
 
     if wininet_changed:
-        backup_path = _save_backup(current, backup_dir=backup_dir)
-        if override_changed:
-            reg_writer("ProxyOverride", new_override, "sz")
-        if enable_proxy_now and target_enable_srv:
-            if target_enable_srv != cur_srv:
-                reg_writer("ProxyServer", target_enable_srv, "sz")
-            if cur_en != 1:
-                reg_writer("ProxyEnable", 1, "dword")
-        refreshed = notifier()
+        try:
+            backup_path = _save_backup(current, backup_dir=backup_dir)
+            if override_changed:
+                reg_writer("ProxyOverride", new_override, "sz")
+            if enable_proxy_now and target_enable_srv:
+                if target_enable_srv != cur_srv:
+                    reg_writer("ProxyServer", target_enable_srv, "sz")
+                if cur_en != 1:
+                    reg_writer("ProxyEnable", 1, "dword")
+            refreshed = notifier()
+        except Exception:
+            if old_route in ("direct", "proxy") and old_route != route:
+                try:
+                    store.set_endpoint_route(app_id, endpoint_id, old_route, host=ep_host)
+                except Exception:
+                    pass
+            raise
+        if wininet_reader is read_wininet_registry:
+            time.sleep(0.18)
         after = wininet_reader()
-        after_en = int(after.get("proxy_enable", 0) or 0)
+        after_en = 1 if int(after.get("proxy_enable", 0) or 0) != 0 else 0
         after_srv = str(after.get("proxy_server", "") or "").strip()
         after_ov = str(after.get("proxy_override", "") or "")
         _, ah, ap = parse_proxy_scheme_host_port(after_srv)
@@ -876,6 +1011,22 @@ def switch_endpoint_route(
     }
 
 
+def _is_forbidden_bypass_token(
+    tok: str,
+    forbidden_lower: set[str],
+    concrete_forbidden: list[str],
+) -> bool:
+    """判定单条绕过规则是否命中禁止项，或作为宽泛通配符误覆盖禁止绕过的具体海外域名。"""
+    low = str(tok or "").strip().lower()
+    if not low or low == "<local>":
+        return False
+    if low in forbidden_lower:
+        return True
+    if "*" in low and concrete_forbidden:
+        return any(match_proxy_override(f, [tok])[0] for f in concrete_forbidden)
+    return False
+
+
 def merge_proxy_override(
     existing_override: str,
     required_bypass: list[str],
@@ -883,7 +1034,8 @@ def merge_proxy_override(
 ) -> tuple[str, list[str], list[str]]:
     """按规则集合并直连白名单并剔除危险通配符，保持 <local> 位于末尾。"""
     tokens = split_proxy_override(existing_override)
-    forbidden_lower = {x.lower() for x in forbidden_bypass}
+    forbidden_lower = {str(x).strip().lower() for x in forbidden_bypass if str(x).strip()}
+    concrete_forbidden = [x for x in forbidden_lower if "*" not in x]
     removed: list[str] = []
     cleaned: list[str] = []
     existing_lower: set[str] = set()
@@ -894,7 +1046,7 @@ def merge_proxy_override(
         if low == "<local>":
             has_local = True
             continue
-        if low in forbidden_lower:
+        if _is_forbidden_bypass_token(tok, forbidden_lower, concrete_forbidden):
             removed.append(tok)
             continue
         if low not in existing_lower:
@@ -903,10 +1055,15 @@ def merge_proxy_override(
 
     added: list[str] = []
     for req in required_bypass:
-        if req.lower() not in existing_lower:
-            cleaned.append(req)
-            existing_lower.add(req.lower())
-            added.append(req)
+        r = str(req).strip()
+        rl = r.lower()
+        if not rl or _is_forbidden_bypass_token(r, forbidden_lower, concrete_forbidden) or rl in existing_lower:
+            continue
+        if "*" not in rl and match_proxy_override(rl, cleaned)[0]:
+            continue
+        cleaned.append(r)
+        existing_lower.add(rl)
+        added.append(r)
 
     if has_local or "<local>" not in existing_lower:
         cleaned.append("<local>")
@@ -951,6 +1108,8 @@ def sync_proxy_override(
     backup_path = _save_backup(current, backup_dir=backup_dir)
     reg_writer("ProxyOverride", new_override, "sz")
     refreshed = notifier()
+    if wininet_reader is read_wininet_registry:
+        time.sleep(0.18)
     after_override = str(wininet_reader().get("proxy_override", ""))
     persisted = after_override.strip().lower() == new_override.strip().lower()
     _append_audit_log(
@@ -1027,10 +1186,12 @@ def delete_user_env_var(name: str) -> None:
             winreg.DeleteValue(key, name)
         except FileNotFoundError:
             pass
-    # 同步清理当前运行进程环境，避免修后立即复检误报假阳性（加锁防并发 dict(os.environ) 迭代冲突）
-    with ENV_LOCK:
-        for variant in (name, name.upper(), name.lower()):
-            os.environ.pop(variant, None)
+    # 若 HKLM 系统级变量仍定义该项，不强清 os.environ 以避免产生已清除的假象
+    if name.upper() not in _read_system_env_vars([name]):
+        # 同步清理当前运行进程环境，避免修后立即复检误报假阳性（加锁防并发 dict(os.environ) 迭代冲突）
+        with ENV_LOCK:
+            for variant in (name, name.upper(), name.lower()):
+                os.environ.pop(variant, None)
 
 
 def notify_env_changed() -> bool:
@@ -1049,30 +1210,31 @@ def clear_dead_env_proxies(
     tcp_checker: Callable[[str, int], bool] = check_tcp_listen,
     notifier: Callable[[], bool] = notify_env_changed,
     backup_dir: Path = BACKUP_DIR,
+    system_env_reader: Optional[Callable[[], dict[str, str]]] = None,
 ) -> dict[str, Any]:
-    """仅清理用户级环境变量中指向死端口的代理变量（保留存活端口，修改前先备份）。"""
+    """仅清理用户级环境变量中指向死端口的代理变量（保留存活端口，修改前先备份，并明确提示 HKLM/临时进程残留）。"""
     env_vars = env_reader()
-    if not env_vars:
-        # 检查是否仅在当前终端进程内存中存在残留代理变量（而 HKCU 注册表中没有）
-        proc_dead: list[str] = []
+    hkcu_upper = {k.upper() for k in env_vars}
+
+    hklm_dead: list[str] = []
+    proc_dead: list[str] = []
+    if system_env_reader is not None or env_reader is read_user_env_proxies:
+        sys_vars = system_env_reader() if system_env_reader is not None else _read_system_env_vars(_PROXY_ENV_KEYS)
+        sys_upper = {k.upper() for k in sys_vars}
+        for k, v in sys_vars.items():
+            if k.upper() in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
+                h, p = parse_proxy_host_port(v)
+                if h and p and not tcp_checker(h, p):
+                    hklm_dead.append(k.upper())
         if env_reader is read_user_env_proxies:
-            for k in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
+            for k in _PROXY_ENV_KEYS:
+                if k in hkcu_upper or k in sys_upper:
+                    continue
                 val = os.environ.get(k) or os.environ.get(k.lower())
                 if val:
                     h, p = parse_proxy_host_port(val)
                     if h and p and not tcp_checker(h, p):
                         proc_dead.append(k)
-        if proc_dead:
-            return {
-                "ok": True,
-                "changed": False,
-                "removed": [],
-                "message": (
-                    f"未在系统永久环境变量发现残留，但检测到当前启动终端进程内存中存在失效变量 ({', '.join(proc_dead)})。"
-                    "请关闭旧终端窗口重开，或在命令行运行 Remove-Item Env:HTTP_PROXY, Env:HTTPS_PROXY, Env:ALL_PROXY。"
-                ),
-            }
-        return {"ok": True, "changed": False, "removed": [], "message": "未在用户环境变量发现残留代理设置，无需清理。"}
 
     dead_keys: list[str] = []
     alive_keys: list[str] = []
@@ -1088,12 +1250,38 @@ def clear_dead_env_proxies(
             alive_keys.append(k)
 
     if not dead_keys:
-        return {
-            "ok": True,
-            "changed": False,
-            "removed": [],
-            "message": f"当前环境变量（{', '.join(alive_keys)}）指向的代理端口仍处于存活状态，已跳过保护。",
-        }
+        if hklm_dead:
+            return {
+                "ok": True,
+                "changed": False,
+                "removed": [],
+                "system_level": hklm_dead,
+                "process_only": proc_dead,
+                "message": (
+                    f"未在当前用户变量发现可自动清理项，但检测到系统级（HKLM）环境变量存在死端口残留：{', '.join(hklm_dead)}。"
+                    "普通权限无法直接修改系统变量，请打开「系统属性 → 环境变量 → 系统变量」手动删除后重开终端。"
+                ),
+            }
+        if proc_dead:
+            return {
+                "ok": True,
+                "changed": False,
+                "removed": [],
+                "system_level": [],
+                "process_only": proc_dead,
+                "message": (
+                    f"未在系统永久环境变量发现残留，但检测到当前启动终端进程内存中存在失效变量 ({', '.join(proc_dead)})。"
+                    "请关闭旧终端窗口重开，或在命令行运行 Remove-Item Env:HTTP_PROXY, Env:HTTPS_PROXY, Env:ALL_PROXY。"
+                ),
+            }
+        if alive_keys:
+            return {
+                "ok": True,
+                "changed": False,
+                "removed": [],
+                "message": f"当前环境变量（{', '.join(alive_keys)}）指向的代理端口仍处于存活状态，已跳过保护。",
+            }
+        return {"ok": True, "changed": False, "removed": [], "message": "未在用户环境变量发现残留代理设置，无需清理。"}
 
     bpath = _save_backup_kind(env_vars, prefix="env-backup", backup_dir=backup_dir)
 
@@ -1101,13 +1289,20 @@ def clear_dead_env_proxies(
         env_deleter(k)
     refreshed = notifier()
     _append_audit_log("clear_dead_env_proxies", f"removed={','.join(dead_keys)}", backup_dir=backup_dir)
+    msg = f"已备份并清理指向死端口的用户环境变量：{', '.join(dead_keys)}（新开终端生效）。"
+    if hklm_dead:
+        msg += f" 注意：系统级（HKLM）仍存在 {', '.join(hklm_dead)}，需在「系统属性 → 系统变量」中手动移除。"
+    elif proc_dead:
+        msg += f" 注意：当前临时终端进程仍存在 {', '.join(proc_dead)}，重开终端后消失。"
     return {
         "ok": True,
         "changed": True,
         "removed": dead_keys,
+        "system_level": hklm_dead,
+        "process_only": proc_dead,
         "backup_path": str(bpath),
         "env_refreshed": refreshed,
-        "message": f"已备份并清理指向死端口的用户环境变量：{', '.join(dead_keys)}（新开终端生效）。",
+        "message": msg,
     }
 
 
@@ -1406,20 +1601,34 @@ def _locate_flutter_gui_exe(
 def _stop_client_processes(
     procs: list[str],
     process_stopper: Optional[Callable[[list[str]], None]] = None,
+    process_checker: Optional[Callable[[list[str]], dict[str, bool]]] = None,
 ) -> None:
     if not procs:
         return
     if process_stopper is not None:
         process_stopper(list(procs))
         return
-    for proc in procs:
-        if not re.fullmatch(r"[A-Za-z0-9._-]+\.exe", proc):
-            continue
+    valid_procs = [p for p in procs if re.fullmatch(r"[A-Za-z0-9._-]+\.exe", p)]
+    for proc in valid_procs:
         try:
             run_hidden_subprocess(["taskkill", "/IM", proc, "/T", "/F"], timeout=4.0)
         except (OSError, subprocess.SubprocessError):
             pass
-    time.sleep(0.8)
+    checker = process_checker or check_running_processes
+    # 轮询确认进程确实已退出（最长 2.4s），拦截因客户端以管理员权限运行导致 taskkill 拒绝访问的静默覆写隐患
+    deadline = time.monotonic() + 2.4
+    still_alive: list[str] = []
+    while True:
+        status = checker(valid_procs)
+        still_alive = [p for p in valid_procs if status.get(p)]
+        if not still_alive:
+            break
+        if time.monotonic() >= deadline:
+            raise PermissionError(
+                f"无法关闭正在运行的 {', '.join(still_alive)}（可能以管理员权限运行，普通权限无权终止）。"
+                "为防止客户端内存写盘覆盖配置，请先手动退出该代理软件后再试。"
+            )
+        time.sleep(0.3)
 
 
 def _launch_client_exe(
@@ -1508,16 +1717,30 @@ def _extract_client_bypass_list(kind: str, raw_text: str) -> tuple[list[str], di
         parsed = yaml.safe_load(raw_text)
         if not isinstance(parsed, dict):
             raise ValueError("代理 YAML 配置顶层非字典对象")
-        key_name = "system_proxy_bypass" if "system_proxy_bypass" in parsed else ("bypass" if "bypass" in parsed else "system_proxy_bypass")
-        raw_val = parsed.get(key_name)
+        yaml_parent: Optional[str] = None
+        if "system_proxy_bypass" in parsed:
+            key_name = "system_proxy_bypass"
+            raw_val = parsed.get(key_name)
+        elif "bypass" in parsed:
+            key_name = "bypass"
+            raw_val = parsed.get(key_name)
+        elif isinstance(parsed.get("sysProxy"), dict):
+            yaml_parent = "sysProxy"
+            key_name = "bypass"
+            raw_val = parsed["sysProxy"].get("bypass")
+        else:
+            key_name = "system_proxy_bypass"
+            raw_val = parsed.get(key_name)
         if isinstance(raw_val, list):
             return [str(x).strip() for x in raw_val if str(x).strip()], {
+                "yaml_parent": yaml_parent,
                 "yaml_key": key_name,
                 "is_list": True,
                 "preserve_local_tail": False,
             }
         cur_list = split_proxy_override(str(raw_val or ""))
         return cur_list, {
+            "yaml_parent": yaml_parent,
             "yaml_key": key_name,
             "is_list": False,
             "preserve_local_tail": any(x.lower() == "<local>" for x in cur_list),
@@ -1527,9 +1750,19 @@ def _extract_client_bypass_list(kind: str, raw_text: str) -> tuple[list[str], di
         data = json.loads(raw_text)
         if not isinstance(data, dict):
             raise ValueError("v2rayN 配置 JSON 顶层非对象")
-        raw_exc = str(data.get("systemProxyExceptions") or "")
+        nested_parent: Optional[str] = None
+        if "systemProxyExceptions" in data:
+            raw_exc = str(data.get("systemProxyExceptions") or "")
+        elif isinstance(data.get("systemProxyItem"), dict):
+            nested_parent = "systemProxyItem"
+            raw_exc = str(data["systemProxyItem"].get("systemProxyExceptions") or "")
+        else:
+            raw_exc = ""
         cur_list = [x.strip() for x in raw_exc.replace(",", ";").split(";") if x.strip()]
-        return cur_list, {"preserve_local_tail": any(x.lower() == "<local>" for x in cur_list)}
+        return cur_list, {
+            "nested_parent": nested_parent,
+            "preserve_local_tail": any(x.lower() == "<local>" for x in cur_list),
+        }
 
     raise ValueError(f"暂不支持自动写入该配置类型: {kind}")
 
@@ -1541,7 +1774,8 @@ def _merge_client_bypass_domains(
     *,
     preserve_local_tail: bool = False,
 ) -> tuple[list[str], list[str], list[str]]:
-    forbidden_lower = {x.strip().lower() for x in forbidden_bypass if str(x).strip()}
+    forbidden_lower = {str(x).strip().lower() for x in forbidden_bypass if str(x).strip()}
+    concrete_forbidden = [x for x in forbidden_lower if "*" not in x]
     kept: list[str] = []
     seen_lower: set[str] = set()
     removed: list[str] = []
@@ -1552,7 +1786,7 @@ def _merge_client_bypass_domains(
         if not val:
             continue
         low = val.lower()
-        if low in forbidden_lower:
+        if _is_forbidden_bypass_token(val, forbidden_lower, concrete_forbidden):
             removed.append(val)
             continue
         if preserve_local_tail and low == "<local>":
@@ -1568,7 +1802,9 @@ def _merge_client_bypass_domains(
         if not val:
             continue
         low = val.lower()
-        if low in forbidden_lower or low in seen_lower:
+        if _is_forbidden_bypass_token(val, forbidden_lower, concrete_forbidden) or low in seen_lower:
+            continue
+        if "*" not in low and match_proxy_override(low, kept)[0]:
             continue
         kept.append(val)
         seen_lower.add(low)
@@ -1688,17 +1924,34 @@ def _patch_yaml_proxy_text(
     parsed = yaml.safe_load(raw_text)
     if not isinstance(parsed, dict):
         raise ValueError("YAML 配置文件格式无效")
+    yaml_parent = meta.get("yaml_parent")
     yaml_key = str(meta.get("yaml_key") or "system_proxy_bypass")
     is_list = bool(meta.get("is_list", False))
-    parsed[yaml_key] = list(merged_list) if is_list else ";".join(merged_list)
+    new_val: Any = list(merged_list) if is_list else ";".join(merged_list)
+    if yaml_parent:
+        parent_obj = parsed.get(yaml_parent)
+        if not isinstance(parent_obj, dict):
+            parent_obj = {}
+            parsed[yaml_parent] = parent_obj
+        parent_obj[yaml_key] = new_val
+    else:
+        parsed[yaml_key] = new_val
     new_raw = yaml.safe_dump(parsed, allow_unicode=True, sort_keys=False)
     verify = yaml.safe_load(new_raw)
-    if not isinstance(verify, dict) or yaml_key not in verify:
+    if yaml_parent:
+        if not isinstance(verify, dict) or not isinstance(verify.get(yaml_parent), dict) or yaml_key not in verify[yaml_parent]:
+            raise RuntimeError("YAML 写入回环校验失败，已中止写盘。")
+    elif not isinstance(verify, dict) or yaml_key not in verify:
         raise RuntimeError("YAML 写入回环校验失败，已中止写盘。")
     return new_raw, False
 
 
-def _patch_v2rayn_json_text(raw_text: str, merged_list: list[str]) -> tuple[str, bool]:
+def _patch_v2rayn_json_text(
+    raw_text: str,
+    merged_list: list[str],
+    meta: Optional[dict[str, Any]] = None,
+) -> tuple[str, bool]:
+    nested_parent = (meta or {}).get("nested_parent")
     new_val = ";".join(merged_list)
     new_val_lit = json.dumps(new_val, ensure_ascii=False)
     pattern = re.compile(r'("systemProxyExceptions"\s*:\s*)("(?:[^"\\]|\\.)*")')
@@ -1713,11 +1966,18 @@ def _patch_v2rayn_json_text(raw_text: str, merged_list: list[str]) -> tuple[str,
         skeleton_ok = True
     else:
         data = json.loads(raw_text)
-        data["systemProxyExceptions"] = new_val
+        if nested_parent and isinstance(data.get(nested_parent), dict):
+            data[nested_parent]["systemProxyExceptions"] = new_val
+        else:
+            data["systemProxyExceptions"] = new_val
         new_raw = json.dumps(data, ensure_ascii=False, indent=2)
 
     verify = json.loads(new_raw)
-    if not isinstance(verify, dict) or str(verify.get("systemProxyExceptions") or "") != new_val:
+    if nested_parent:
+        actual_exc = str((verify.get(nested_parent) or {}).get("systemProxyExceptions") or "") if isinstance(verify, dict) else ""
+    else:
+        actual_exc = str(verify.get("systemProxyExceptions") or "") if isinstance(verify, dict) else ""
+    if not isinstance(verify, dict) or actual_exc != new_val:
         raise RuntimeError("v2rayN JSON 写入回环校验失败，已中止写盘。")
     return new_raw, skeleton_ok
 
@@ -1842,7 +2102,7 @@ def sync_client_bypass_config(
     elif kind in ("clash_verge_yaml", "mihomo_party_yaml"):
         new_raw, skeleton_verified = _patch_yaml_proxy_text(raw_text, merged_list, meta)
     elif kind == "v2rayn_json":
-        new_raw, skeleton_verified = _patch_v2rayn_json_text(raw_text, merged_list)
+        new_raw, skeleton_verified = _patch_v2rayn_json_text(raw_text, merged_list, meta)
     else:
         raise ValueError(f"暂不支持自动写入该配置类型: {kind}")
 
@@ -1878,18 +2138,22 @@ def sync_client_bypass_config(
     )
 
     if running_procs:
-        _stop_client_processes(running_procs, process_stopper=process_stopper)
+        _stop_client_processes(running_procs, process_stopper=process_stopper, process_checker=process_checker)
         restarted = True
 
     _atomic_write_text(cfg_path, new_raw)
 
-    # 落盘后再读回一次校验配置可读且规则已持久化
+    # 落盘后再读回一次校验配置可读，且新增项存在、被移除的误伤项已彻底消失
     re_read = cfg_path.read_text(encoding="utf-8", errors="replace")
     after_list, _ = _extract_client_bypass_list(kind, re_read)
     after_lower = {x.lower() for x in after_list}
     missing_after = [d for d in added if d.lower() not in after_lower]
-    if missing_after:
-        raise RuntimeError(f"写盘后持久化校验未通过（缺少 {len(missing_after)} 项），原文件已安全备份在 {Path(backup_path).name}")
+    lingering_removed = [d for d in removed if d.lower() in after_lower]
+    if missing_after or lingering_removed:
+        raise RuntimeError(
+            f"写盘后持久化校验未通过（缺少 {len(missing_after)} 项，残留误伤 {len(lingering_removed)} 项），"
+            f"原文件已安全备份在 {Path(backup_path).name}"
+        )
 
     if restarted and relaunch_exe is not None:
         _launch_client_exe(relaunch_exe, process_launcher=process_launcher)
@@ -1907,7 +2171,10 @@ def sync_client_bypass_config(
             else f"已停止旧进程并无损写入配置，请手动打开 {cname} 即可生效。"
         )
     else:
-        reload_tip = f"已无损写入 {cname} 配置文件！若当前代理处于开启状态，在软件内将「系统代理」关掉再重开一次（或重载配置）即可立即生效。"
+        reload_tip = (
+            f"已无损写入 {cname} 配置文件！请先彻底退出并重新打开 {cname}，使其从磁盘重新载入最新绕过名单"
+            "（切勿直接点软件内重开系统代理，否则旧内存配置可能覆写磁盘）。"
+        )
 
     return {
         "ok": True,
@@ -1997,22 +2264,44 @@ def clear_dead_ca_env_vars(
     ca_inspector: Optional[Callable[[], dict[str, Any]]] = None,
     backup_dir: Path = BACKUP_DIR,
 ) -> dict[str, Any]:
-    """在备份用户环境变量后，安全清理指向不存在证书文件的 TLS/CA 环境变量。"""
+    """在备份用户环境变量后，安全清理指向不存在证书文件的 TLS/CA 环境变量（区分 HKCU / HKLM / 临时进程）。"""
     ca_info = ca_inspector() if ca_inspector else inspect_ca_env_conflicts()
     broken = ca_info.get("broken_ca_vars") or []
     broken_keys = [str(item.get("key") or "").upper() for item in broken if item.get("key")]
     if not broken_keys:
         return {"ok": True, "changed": False, "removed": [], "message": "未检测到指向无效路径的 TLS/CA 环境变量。"}
 
+    source_map = {str(item.get("key") or "").upper(): str(item.get("source") or "") for item in broken if item.get("key")}
     user_env = env_reader()
     upper_to_real = {k.upper(): k for k in user_env}
     reg_broken = [upper_to_real[k] for k in broken_keys if k in upper_to_real]
-    proc_only = [k for k in broken_keys if k not in upper_to_real]
+    non_hkcu = [k for k in broken_keys if k not in upper_to_real]
+    sys_env_upper = (
+        {k.upper() for k in _read_system_env_vars(_CA_ENV_KEYS)}
+        if (env_reader is read_user_env_ca_vars and ca_inspector is None)
+        else set()
+    )
+    sys_broken = [k for k in non_hkcu if source_map.get(k) == "hklm" or k in sys_env_upper]
+    proc_only = [k for k in non_hkcu if k not in sys_broken]
+
     if not reg_broken:
+        if sys_broken:
+            return {
+                "ok": True,
+                "changed": False,
+                "removed": [],
+                "system_level": sys_broken,
+                "process_only": proc_only,
+                "message": (
+                    f"失效证书变量位于系统级（HKLM）环境变量：{', '.join(sys_broken)}。"
+                    "普通权限无法直接删除系统变量，请打开「系统属性 → 环境变量 → 系统变量」手动移除后重开终端。"
+                ),
+            }
         return {
             "ok": True,
             "changed": False,
             "removed": [],
+            "system_level": [],
             "process_only": proc_only,
             "message": f"失效证书变量仅存在于当前临时终端进程（{', '.join(proc_only)}），重开终端即可生效。",
         }
@@ -2024,14 +2313,58 @@ def clear_dead_ca_env_vars(
         env_deleter(k)
     refreshed = notifier()
     _append_audit_log("clear_dead_ca_env_vars", f"removed={','.join(reg_broken)}", backup_dir=backup_dir)
+    msg = f"已备份并清理指向失效证书路径的环境变量：{', '.join(reg_broken)}（新开终端生效）。"
+    if sys_broken:
+        msg += f" 注意：系统级（HKLM）仍存在 {', '.join(sys_broken)}，需在「系统属性 → 系统变量」手动删除。"
+    elif proc_only:
+        msg += f" 注意：当前临时终端进程仍存在 {', '.join(proc_only)}，重开终端后消失。"
     return {
         "ok": True,
         "changed": True,
         "removed": reg_broken,
+        "system_level": sys_broken,
+        "process_only": proc_only,
         "backup_path": str(bpath),
         "env_refreshed": refreshed,
-        "message": f"已备份并清理指向失效证书路径的环境变量：{', '.join(reg_broken)}（新开终端生效）。",
+        "message": msg,
     }
+
+
+def _unset_git_ini_proxy_key(cfg_path: Path, gkey: str) -> bool:
+    """纯 Python 兜底：从指定的 gitconfig INI 文件中原子剔除 [http]/[https] 下的 proxy = ... 行（无 git 命令时生效）。"""
+    if "." not in gkey or not cfg_path.exists() or not cfg_path.is_file():
+        return False
+    target_sec, target_key = gkey.lower().split(".", 1)
+    try:
+        old_text = _read_text_preserve_newlines(cfg_path)
+    except OSError:
+        return False
+    lines = old_text.splitlines(keepends=True)
+    kept: list[str] = []
+    section = ""
+    removed_any = False
+    for raw_ln in lines:
+        stripped = raw_ln.split("#", 1)[0].split(";", 1)[0].strip()
+        if stripped.startswith("[") and stripped.endswith("]"):
+            section = stripped[1:-1].strip().lower()
+            kept.append(raw_ln)
+            continue
+        if section == target_sec and "=" in stripped:
+            k_part = stripped.split("=", 1)[0].strip().lower()
+            if k_part == target_key:
+                removed_any = True
+                continue
+        kept.append(raw_ln)
+    if removed_any:
+        _atomic_write_text(cfg_path, "".join(kept))
+    return removed_any
+
+
+def _git_global_config_candidates() -> list[Path]:
+    cands = [Path.home() / ".gitconfig"]
+    xdg = os.environ.get("XDG_CONFIG_HOME")
+    cands.append((Path(xdg) / "git" / "config") if xdg else (Path.home() / ".config" / "git" / "config"))
+    return [p for p in cands if p.exists() and p.is_file()]
 
 
 def clear_dead_dev_tool_proxies(
@@ -2039,9 +2372,10 @@ def clear_dead_dev_tool_proxies(
     dev_inspector: Optional[Callable[[], dict[str, Any]]] = None,
     git_unset_runner: Optional[Callable[[str], int]] = None,
     npmrc_path: Optional[Path] = None,
+    git_config_paths: Optional[list[Path]] = None,
     backup_dir: Path = BACKUP_DIR,
 ) -> dict[str, Any]:
-    """只清理确认指向已死亡本地端口的全局 Git / ~/.npmrc 代理条目（含独立快照备份）。"""
+    """只清理确认指向已死亡本地端口的全局 Git（含 ~/.gitconfig 与 XDG git/config）/ ~/.npmrc 代理条目（含独立快照备份）。"""
     info = dev_inspector() if dev_inspector else inspect_dev_tool_proxies(tcp_checker=tcp_checker, npmrc_path=npmrc_path)
     dead = [e for e in (info.get("entries") or []) if not e.get("alive")]
     if not dead:
@@ -2054,22 +2388,44 @@ def clear_dead_dev_tool_proxies(
     )
     removed: list[str] = []
 
+    git_targets = [p for p in git_config_paths if p.exists() and p.is_file()] if git_config_paths is not None else _git_global_config_candidates()
     for e in [x for x in dead if x.get("tool") == "git"]:
         gkey = str(e.get("key") or "")
         if gkey not in ("http.proxy", "https.proxy"):
             continue
+        cleaned_this = False
         if git_unset_runner is not None:
-            rc = git_unset_runner(gkey)
+            if git_unset_runner(gkey) == 0:
+                cleaned_this = True
         else:
-            try:
-                proc = run_hidden_subprocess(
-                    ["git", "config", "--global", "--unset-all", gkey],
-                    timeout=3.0,
-                )
-                rc = proc.returncode
-            except (OSError, subprocess.SubprocessError):
-                rc = 1
-        if rc == 0:
+            git_cmd_ok = False
+            if git_config_paths is None:
+                try:
+                    proc = run_hidden_subprocess(
+                        ["git", "config", "--global", "--unset-all", gkey],
+                        timeout=3.0,
+                    )
+                    if proc.returncode == 0:
+                        cleaned_this = True
+                        git_cmd_ok = True
+                except (OSError, subprocess.SubprocessError):
+                    git_cmd_ok = False
+            for cfg_p in git_targets:
+                unset_via_cli = False
+                try:
+                    proc2 = run_hidden_subprocess(
+                        ["git", "config", "--file", str(cfg_p), "--unset-all", gkey],
+                        timeout=3.0,
+                    )
+                    if proc2.returncode == 0:
+                        cleaned_this = True
+                        unset_via_cli = True
+                except (OSError, subprocess.SubprocessError):
+                    unset_via_cli = False
+                if not unset_via_cli and not git_cmd_ok:
+                    if _unset_git_ini_proxy_key(cfg_p, gkey):
+                        cleaned_this = True
+        if cleaned_this:
             removed.append(f"git {gkey}")
 
     npm_dead_keys = {str(x.get("key") or "").lower() for x in dead if x.get("tool") == "npm"}
@@ -2085,9 +2441,10 @@ def clear_dead_dev_tool_proxies(
                 clean = ln.strip()
                 if clean and not clean.startswith(("#", ";")) and "=" in clean:
                     k, v = [x.strip() for x in clean.split("=", 1)]
-                    if k.lower() in npm_dead_keys:
-                        h, p = parse_proxy_host_port(v)
-                        if not (h and p) or not tcp_checker(h, p):
+                    v_clean = v.strip().strip('"').strip("'")
+                    if k.lower() in npm_dead_keys and v_clean and v_clean.lower() != "null":
+                        h, p = parse_proxy_host_port(v_clean)
+                        if h and p and not tcp_checker(h, p):
                             removed.append(f"npm {k.lower()}")
                             npm_removed_count += 1
                             continue
@@ -2097,14 +2454,38 @@ def clear_dead_dev_tool_proxies(
         except OSError:
             pass
 
-    if removed:
-        _append_audit_log("clear_dead_dev_tool_proxies", f"removed={','.join(removed)}", backup_dir=backup_dir)
+    if not removed:
+        try:
+            Path(bpath).unlink(missing_ok=True)
+        except OSError:
+            pass
+        return {
+            "ok": True,
+            "changed": False,
+            "removed": [],
+            "verified_persisted": False,
+            "backup_path": "",
+            "message": "未能清理 Git/npm 代理条目（可能由 Git [include] 子配置、系统级 /etc/gitconfig 或文件只读权限定义，请手动检查）。",
+        }
+
+    verified_persisted = True
+    still_dead: list[str] = []
+    if dev_inspector is None and git_unset_runner is None and git_config_paths is None:
+        after_info = inspect_dev_tool_proxies(tcp_checker=tcp_checker, npmrc_path=npmrc_path)
+        still_dead = list(after_info.get("dead_entries") or [])
+        verified_persisted = len(still_dead) == 0
+
+    _append_audit_log("clear_dead_dev_tool_proxies", f"removed={','.join(removed)} persisted={verified_persisted}", backup_dir=backup_dir)
+    msg = f"已备份并清理失效开发工具代理配置：{', '.join(removed)}"
+    if not verified_persisted:
+        msg += f"；但复检仍存在残留（{', '.join(still_dead[:4])}），可能来自 Git [include] 引入文件或系统级 gitconfig，请手动排查。"
     return {
         "ok": True,
-        "changed": bool(removed),
+        "changed": True,
         "removed": removed,
+        "verified_persisted": verified_persisted,
         "backup_path": str(bpath),
-        "message": f"已备份并清理失效开发工具代理配置：{', '.join(removed)}" if removed else "未能清理 Git/npm 代理条目。",
+        "message": msg,
     }
 
 
@@ -2208,14 +2589,35 @@ def preview_repair_diff(
 
     if "clear_ca_env" in wanted:
         ca_vars = (report.get("layers") or {}).get("ca_env", {}).get("broken_ca_vars") or []
+        hkcu_ca_keys = {k.upper() for k in read_user_env_ca_vars()} if env_reader is read_user_env_proxies else None
         for cv in ca_vars:
-            diffs.append({
-                "action": "clear_ca_env",
-                "target": f"HKCU\\Environment\\{cv.get('key', '')}",
-                "before": str(cv.get("path", "")),
-                "after": "(删除失效证书变量以恢复系统默认 CA)",
-                "will_change": True,
-            })
+            k_name = str(cv.get("key", ""))
+            src = str(cv.get("source") or "").lower()
+            if src in ("hklm", "process"):
+                is_hkcu = False
+            elif src == "hkcu":
+                is_hkcu = True
+            elif hkcu_ca_keys is not None:
+                is_hkcu = k_name.upper() in hkcu_ca_keys
+            else:
+                is_hkcu = True
+            if is_hkcu:
+                diffs.append({
+                    "action": "clear_ca_env",
+                    "target": f"HKCU\\Environment\\{k_name}",
+                    "before": str(cv.get("path", "")),
+                    "after": "(删除失效证书变量以恢复系统默认 CA)",
+                    "will_change": True,
+                })
+            else:
+                scope_label = "HKLM 系统级变量（需管理员手动删除）" if src == "hklm" else "当前临时进程变量（重开终端消失）"
+                diffs.append({
+                    "action": "clear_ca_env",
+                    "target": f"{scope_label}: {k_name}",
+                    "before": str(cv.get("path", "")),
+                    "after": "(跳过：非当前用户永久变量)",
+                    "will_change": False,
+                })
 
     if "clear_dev_tool" in wanted:
         dead_dt = (report.get("layers") or {}).get("dev_tool_proxies", {}).get("dead_entries") or []
@@ -2294,6 +2696,8 @@ def disable_wpad_autodetect(
     backup_path = _save_backup(current, backup_dir=backup_dir)
     reg_writer("AutoDetect", 0, "dword")
     refreshed = notifier()
+    if wininet_reader is read_wininet_registry:
+        time.sleep(0.18)
     after_val = int(wininet_reader().get("auto_detect", 0) or 0)
     persisted = after_val == 0
     _append_audit_log("disable_wpad_autodetect", f"auto_detect=0 persisted={persisted}", backup_dir=backup_dir)
@@ -2391,6 +2795,8 @@ def add_custom_bypass_domains(
     backup_path = _save_backup(current, backup_dir=backup_dir)
     reg_writer("ProxyOverride", new_override, "sz")
     refreshed = notifier()
+    if wininet_reader is read_wininet_registry:
+        time.sleep(0.18)
     after_override = str(wininet_reader().get("proxy_override", ""))
     persisted = after_override.strip().lower() == new_override.strip().lower()
     _append_audit_log("add_custom_bypass_domains", f"added={','.join(added[:8])} persisted={persisted}", backup_dir=backup_dir)
@@ -2423,14 +2829,22 @@ def apply_campus_intranet_bypass(
     backup_path = _save_backup(current, backup_dir=backup_dir)
     reg_writer("ProxyOverride", new_override, "sz")
     refreshed = notifier()
-    _append_audit_log("apply_campus_intranet_bypass", f"added={len(added)}", backup_dir=backup_dir)
+    if wininet_reader is read_wininet_registry:
+        time.sleep(0.18)
+    after_override = str(wininet_reader().get("proxy_override", ""))
+    persisted = after_override.strip().lower() == new_override.strip().lower()
+    _append_audit_log("apply_campus_intranet_bypass", f"added={len(added)} persisted={persisted}", backup_dir=backup_dir)
+    msg = f"已备份配置并追加 {len(added)} 项高校/企业内网直连白名单（{', '.join(added)}）。"
+    if not persisted:
+        msg += " 注意：写入后立即被运行中代理软件或外部程序覆写回原状态，请检查代理客户端设置。"
     return {
         "ok": True,
         "changed": True,
+        "verified_persisted": persisted,
         "added": added,
         "backup_path": backup_path,
         "wininet_refreshed": refreshed,
-        "message": f"已备份配置并追加 {len(added)} 项高校/企业内网直连白名单（{', '.join(added)}）。",
+        "message": msg,
     }
 
 
@@ -2570,6 +2984,8 @@ def run_safe_auto_fix(
             return {
                 "ok": True,
                 "changed": False,
+                "verified_persisted": True,
+                "reverted_steps": [],
                 "done_steps": [],
                 "notes": [],
                 "message": "未勾选任何有效的安全修复项目，已跳过操作。",
@@ -2595,6 +3011,8 @@ def run_safe_auto_fix(
         return {
             "ok": True,
             "changed": False,
+            "verified_persisted": True,
+            "reverted_steps": [],
             "done_steps": [],
             "notes": [],
             "message": "当前没有需要通过系统设置自动修改的项目。",
@@ -2602,6 +3020,7 @@ def run_safe_auto_fix(
 
     done_steps: list[str] = []
     notes: list[str] = []
+    reverted_steps: list[str] = []
     changed = False
 
     steps: list[tuple[str, Callable[[], dict[str, Any]], str, str]] = [
@@ -2621,17 +3040,31 @@ def run_safe_auto_fix(
             res = fn()
             if res.get("changed"):
                 changed = True
-                done_steps.append(ok_text)
+                if res.get("verified_persisted") is False:
+                    reverted_steps.append(action_id)
+                    notes.append(f"⚠️ {ok_text}，但写入后立即被外部程序覆写回弹（{res.get('message') or '请排查运行中的代理客户端或第三方守护进程'}）")
+                else:
+                    done_steps.append(ok_text)
             else:
                 notes.append(str(res.get("message") or skip_text))
         except Exception as exc:
             notes.append(f"{action_id} 执行异常（已跳过不影响其他项）：{exc}")
 
-    summary = "；".join(done_steps) if done_steps else ("；".join(notes) or "无需更改")
+    persisted_all = len(reverted_steps) == 0
+    if reverted_steps:
+        rev_summary = "；".join(notes)
+        msg = (
+            f"警告：部分修复写入后被外部程序（运行中的代理客户端、第三方网络守护程序或计划任务）立即覆写回弹：{rev_summary}"
+        )
+    else:
+        summary = "；".join(done_steps) if done_steps else ("；".join(notes) or "无需更改")
+        msg = f"自动处理完成：{summary}" if done_steps else summary
     return {
         "ok": True,
         "changed": changed,
+        "verified_persisted": persisted_all,
+        "reverted_steps": reverted_steps,
         "done_steps": done_steps,
         "notes": notes,
-        "message": f"自动处理完成：{summary}" if done_steps else summary,
+        "message": msg,
     }

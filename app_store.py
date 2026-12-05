@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import fnmatch
 import ipaddress
 import json
 import re
@@ -581,12 +582,23 @@ class AppRuleStore:
             if not ep_host:
                 raise ValueError("该端点缺少有效域名，无法切换分流路线")
 
+            def _pat_covers_host(pattern: str, host_low: str) -> bool:
+                pl = str(pattern or "").strip().lower()
+                if not pl or pl == "<local>":
+                    return False
+                if pl == host_low:
+                    return True
+                if pl.startswith("*.") and (host_low == pl[2:] or host_low.endswith(pl[1:])):
+                    return True
+                return "*" in pl and fnmatch.fnmatch(host_low, pl)
+
             ep["expected_route"] = route
             req = list(app_dict["required_bypass"])
             forb = list(app_dict["forbidden_bypass"])
 
             if route == "proxy":
-                req = [d for d in req if str(d).strip().lower() != ep_host]
+                # 移除精确命中及同 App 内覆盖该域名的通配符（防 *.bilibili.com 与 www.bilibili.com 乒乓回弹）
+                req = [d for d in req if not _pat_covers_host(d, ep_host)]
                 if not any(str(d).strip().lower() == ep_host for d in forb):
                     forb.append(ep_host)
             else:
@@ -611,6 +623,47 @@ class AppRuleStore:
                     aid,
                 ),
             )
+
+            # 同步清理其它 App 中与本次用户显式切换方向冲突的同域名规则/端点，彻底杜绝跨 App 自相矛盾死循环
+            other_rows = conn.execute("SELECT * FROM apps WHERE id != ?", (aid,)).fetchall()
+            for orow in other_rows:
+                od = self._row_to_dict(orow)
+                oreq = list(od["required_bypass"])
+                oforb = list(od["forbidden_bypass"])
+                oeps = [dict(x) for x in od["endpoints"]]
+                o_changed = False
+                if route == "proxy":
+                    new_oreq = [d for d in oreq if str(d).strip().lower() != ep_host]
+                    if len(new_oreq) != len(oreq):
+                        oreq = new_oreq
+                        o_changed = True
+                else:
+                    new_oforb = [d for d in oforb if str(d).strip().lower() != ep_host]
+                    if len(new_oforb) != len(oforb):
+                        oforb = new_oforb
+                        o_changed = True
+                for oep in oeps:
+                    if str(oep.get("host") or "").strip().lower().rstrip(".") == ep_host and oep.get("expected_route") != route:
+                        oep["expected_route"] = route
+                        o_changed = True
+                if o_changed:
+                    conn.execute(
+                        """
+                        UPDATE apps
+                        SET required_bypass_json = ?,
+                            forbidden_bypass_json = ?,
+                            endpoints_json = ?,
+                            updated_at = ?
+                        WHERE id = ?
+                        """,
+                        (
+                            json.dumps(oreq, ensure_ascii=False),
+                            json.dumps(oforb, ensure_ascii=False),
+                            json.dumps(oeps, ensure_ascii=False),
+                            now,
+                            od["id"],
+                        ),
+                    )
             saved_row = conn.execute("SELECT * FROM apps WHERE id = ?", (aid,)).fetchone()
             if saved_row is None:
                 raise RuntimeError(f"保存 App 路由更新失败: {aid}")
@@ -623,7 +676,7 @@ class AppRuleStore:
             }
 
     def get_combined_rules(self, app_ids: Optional[list[str]] = None) -> dict[str, Any]:
-        """合并选定（或全部已启用）App 的直连白名单、禁止绕过清单与探测端点。"""
+        """合并选定（或全部已启用）App 的直连白名单、禁止绕过清单与探测端点（自动消除跨 App 规则冲突）。"""
         all_apps = self.list_apps()
         if app_ids is not None:
             wanted = set(app_ids)
@@ -650,8 +703,8 @@ class AppRuleStore:
                     seen_forb.add(low)
                     forb.append(d)
             for ep in app["endpoints"]:
-                key = f"{ep['url']}|{ep.get('expected_route', 'any')}"
-                if key not in seen_ep_url:
+                key = str(ep.get("url") or "").strip().lower()
+                if key and key not in seen_ep_url:
                     seen_ep_url.add(key)
                     endpoints.append(
                         {
@@ -660,6 +713,10 @@ class AppRuleStore:
                             "category": app["name"],
                         }
                     )
+
+        # 保证 required_bypass 与 forbidden_bypass 严格互斥，禁止同一域名同时出现在两端引发修复死循环
+        if seen_forb:
+            req = [d for d in req if d.lower() not in seen_forb]
 
         return {
             "selected_apps": [{"id": a["id"], "name": a["name"]} for a in selected],

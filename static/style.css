@@ -1657,6 +1657,13 @@ body.modal-open {
   gap: 10px;
   animation: panelReveal 0.34s var(--ease-out-expo) both;
 }
+.repair-outcome-banner.rebound {
+  border-color: var(--bad);
+  background: var(--bad-bg);
+}
+.repair-outcome-banner.rebound strong {
+  color: var(--bad-text);
+}
 .ai-smart-followups {
   margin-top: 10px;
   padding-top: 8px;
