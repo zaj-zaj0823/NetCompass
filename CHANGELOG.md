@@ -2,6 +2,25 @@
 
 All notable changes to **NetCompass** are documented in this file.
 
+## [0.2.1] - 2026-12-05
+
+### Algorithm Upgrades (GitHub Benchmark-Inspired), Full-Feature Deep Audit & Clash Ecosystem Polish
+- **Mihomo-Inspired `OverrideMatcher` Engine (`net_probe.py`)**:
+  - Replaced repeated `fnmatch` scans with compiled exact-match `set` + reversed-label suffix Trie (`O(labels)`) + IPv4/IPv6 CIDR `ip_network` matching (`10.0.0.0/8`, `fe80::/10`), fixed `[::1]` character-class mis-parsing, excluded IPv6 literals from `<local>` dotless check, stripped scheme/port prefixes (`http://*.qq.com:443`), and recognized wildcard subsumption (`*.qq.com` covers `*.weixin.qq.com`) in `analyze_override_health()`.
+- **Active Local Proxy Protocol Sniffer & Single-Pass PID Table (`win32_net.py`, `net_probe.py`)**:
+  - Added single-pass `get_listening_tcp_ports_with_pid()` and zero-egress active protocol handshake sniffer `sniff_local_proxy_protocol()` (RFC 1928 SOCKS5 greeting + HTTP `CONNECT 127.0.0.1:0`) to distinguish true `mixed` / `http` / `socks5` proxy ports from unrelated local web services while attributing owning process names (`FlClashCore.exe`, etc.).
+- **Tailscale-Style Captive Portal Detection, RFC 3550 Jitter & Fast-Fail Probes (`net_probe.py`, `causal_engine.py`)**:
+  - Added concurrent `detect_captive_portal()` check emitting root-cause `CAPTIVE_PORTAL_DETECTED` (ranked above node/DNS cascading failures); upgraded `summarize_probe_samples()` to RFC 3550 consecutive-difference jitter; added `_is_deterministic_probe_error()` fast-fail for `407` / refused / DNS / missing `socksio` errors and isolated cold-socket confirm retries (`force_close=True`).
+- **Mihomo Kernel Bridge & Offline Subscription Graph Upgrades (`kernel_bridge.py`, `subscription_audit.py`)**:
+  - Added `WaitNamedPipeW` backoff on `WinError 231 (ERROR_PIPE_BUSY)`, `64 KB` pipe buffer / `16 MB` cap, immediate `204/304` fast-exit, and strict chunked terminator verification; adopted Mihomo native single-request `GET /group/{group}/delay` fast path (with 404 fallback), exposed `GLOBAL` group in `global` mode, fixed `/connections` `chains` ordering (`entry → exit` reversal), and eliminated empty-payload `MATCH` filter false positives.
+  - Upgraded offline subscription auditor from 9 to **12 checks** with 3-color DFS cycle detection (`CIRCULAR_PROXY_GROUP`), `EMPTY_PROXY_GROUP`, and `INVALID_RULE_PROVIDER_REF` (`RULE-SET`), fixed `dhcp://`/`rcode://`/`system`/`REJECT-NO-DROP` and `DOMAIN,api.steampowered.com,DIRECT` false positives, and guaranteed valid `default-nameserver` + `nameserver` inside generated `dns.enable: true` Merge patches.
+- **Full-Feature P0/P1 Fixes & UX Polish (`app.py`, `repair.py`, `ai_doctor.py`, `static/js/*.mjs`)**:
+  - Fixed Tab 5 `override_js` backup whitelist in `restore_backup()`, Windows Tauri v2 WebView2 `http/https://tauri.localhost` `/embed` CSP `frame-ancestors`, WinINet `auto_detect` `DefaultConnectionSettings` precedence, Layer 4c Named Pipe isolation under mock mode, `primary_res` content-check route matching, Flutter restart polling (`pp.wininet.port_alive`), Tab 5 speedtest node list preservation, `changeServerPort()` `/embed` URL preservation, `wipeAllLocalData()` Tab 5 credential cleanup, scheme-less URL probe auto-prefixing, catalog app dedup, `[::1]` Ollama support, 90s AI stream timeout copy, AI screenshot chat history sync, `#embedNavBadge` mirroring, dynamic auto-fix confirmation modal copy with concrete domain previews (eliminating `"补齐 0 项"` / `"游戏测区"` / double parentheses), and port switcher protocol tag deduplication.
+- **Deep Subscription Audit, 7-Tool Read-Only MCP, Cross-Tab Rule-Hit Trace & Tray Productivity**:
+  - Unified `/providers/override.js` with hardened `integrations/netcompass-override.js` (`_pickProxyGroup` + rule dedup); expanded read-only MCP Server (`mcp_server.py`) to **7 tools** (`+ inspect_clash_kernel`, `inspect_clash_rule_hits`, `audit_clash_subscription`); added Tab 1 → Tab 5 inline `🔍 查规则命中` jump; upgraded pure-Win32 tray (`tray.py`) with UTF-16 clipboard copy, background scan balloon, non-admin DNS flush, and `/embed` URL copy.
+- **Updated Showcase Screenshots & Tests**:
+  - Refreshed README screenshots (`preview-ink.png`, `preview-dark.png`, `preview-kernel-cockpit.png`, `preview-embed-dark.png`) and expanded `-W error` test suite to **`60/60` passing** under both UTF-8 and `cp1252`, verified via full-feature 5-tab + `/embed` live browser E2E (`0` errors) and local single-file `NetCompass.exe` (`12.64 MB`) CLI/MCP/HTTP smoke tests.
+
 ## [0.2.0] - 2026-12-05
 
 ### Clash / Mihomo Ecosystem Native Integration, Kernel Cockpit & ES Modules Refactor

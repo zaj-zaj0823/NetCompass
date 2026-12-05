@@ -15,6 +15,13 @@ ROOT_CAUSE_PRIORITY: list[tuple[str, str, Optional[str], str, str]] = [
         "直接导致直连与代理通道双双失效，使下方所有网站与软件均显示超时。",
     ),
     (
+        "CAPTIVE_PORTAL_DETECTED",
+        "Layer 0 · 校园网 / 公共 Wi-Fi 认证门户",
+        "gateway_check",
+        "当前网络处于未登录的校园网或酒店/公共 Wi-Fi 认证门户（Captive Portal）拦截态。",
+        "未完成网页认证前，所有直连与代理加密握手都会被劫持或失败，请先打开浏览器完成登录认证。",
+    ),
+    (
         "PROXY_PORT_MISMATCH",
         "Layer 3 · 系统代理端口错配",
         "repoint_proxy",
@@ -177,8 +184,8 @@ def _can_explain(root_code: str, candidate_code: str) -> bool:
         return False
     is_route_mismatch = candidate_code.startswith("ROUTE_MISMATCH_")
 
-    if root_code == "NETWORK_UNREACHABLE_ALL":
-        return is_route_mismatch or candidate_code in ("STALE_FAKE_IP_DNS", "PROXY_NODE_UNREACHABLE", "ENDPOINT_UNSTABLE")
+    if root_code in ("NETWORK_UNREACHABLE_ALL", "CAPTIVE_PORTAL_DETECTED"):
+        return is_route_mismatch or candidate_code in ("STALE_FAKE_IP_DNS", "PROXY_NODE_UNREACHABLE", "ENDPOINT_UNSTABLE", "NETWORK_UNREACHABLE_ALL")
     if root_code in ("PROXY_PORT_MISMATCH", "ORPHAN_PROXY", "EMPTY_PROXY_SERVER", "ORPHAN_PAC"):
         return is_route_mismatch or candidate_code in (
             "ORPHAN_PROXY",

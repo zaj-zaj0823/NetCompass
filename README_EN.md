@@ -2,16 +2,16 @@
   <img src="./static/netcompass-logo.png" width="96" height="96" alt="NetCompass Logo" />
 </p>
 
-<h1 align="center">NetCompass v0.2.0</h1>
+<h1 align="center">NetCompass v0.2.1</h1>
 <p align="center"><strong>Intelligent Windows Proxy Diagnostic Console &amp; Clash / Mihomo Ecosystem Companion Cockpit</strong></p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-0.2.0-1b6b42?style=flat-square" alt="Version 0.2.0" />
+  <img src="https://img.shields.io/badge/Version-0.2.1-1b6b42?style=flat-square" alt="Version 0.2.1" />
   <img src="https://img.shields.io/badge/Clash%20%2F%20Mihomo-Named%20Pipe%20%2B%20Embed-0e7490?style=flat-square" alt="Clash Mihomo Native Bridge" />
   <img src="https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0078D6?style=flat-square" alt="Windows 10/11" />
   <img src="https://img.shields.io/badge/Python-3.10%2B-3776AB?style=flat-square" alt="Python 3.10+" />
   <img src="https://img.shields.io/badge/CSP-script--src%20'self'-2b7a78?style=flat-square" alt="Strict CSP" />
-  <img src="https://img.shields.io/badge/MCP-Read--Only%20Stdio-6f42c1?style=flat-square" alt="Read-Only MCP" />
+  <img src="https://img.shields.io/badge/MCP-7%20Read--Only%20Tools-6f42c1?style=flat-square" alt="Read-Only MCP" />
   <img src="https://img.shields.io/badge/License-MIT-blue?style=flat-square" alt="MIT License" />
 </p>
 
@@ -34,11 +34,15 @@ A lightweight, **read-only-by-default**, privacy-first, vendor-neutral Windows 6
 
 ---
 
-## UI Preview (Ink Light & Obsidian Dark Themes)
+## UI Preview (Ink Light · Obsidian Dark · Kernel Cockpit · Client Embed)
 
 | Ink-on-Xuan-Paper (Default Light) | Obsidian Dark (Frosted Glass) |
 | :---: | :---: |
 | ![Ink Theme Preview](./docs/screenshots/preview-ink.png) | ![Dark Theme Preview](./docs/screenshots/preview-dark.png) |
+
+| Tab 5: Clash / Mihomo Kernel Cockpit & Subscription Auditor | Compact Client Embed `/embed?theme=dark` |
+| :---: | :---: |
+| ![Kernel Cockpit Preview](./docs/screenshots/preview-kernel-cockpit.png) | ![Embed Dark Preview](./docs/screenshots/preview-embed-dark.png) |
 
 ---
 
@@ -55,20 +59,20 @@ Without bundling any proxy kernel, requesting UAC/Admin elevation, or scanning p
 
 ---
 
-## New in v0.2.0: Zero-Fork Clash / Mihomo Ecosystem Integration (Tab 5)
+## Zero-Fork Clash / Mihomo Ecosystem Integration (Tab 5 · v0.2.x)
 
 Vendor-neutral, zero commercial provider lock-in, and 100% loopback (`127.0.0.1`) integration with **Clash Verge Rev**, **Clash Party (Mihomo Party)**, **FlClash**, **Clash Nyanpasu**, and **Mihomo Core**:
 
-1. **Win32 Named Pipe + Loopback HTTP Kernel Cockpit (`kernel_bridge.py`)**: Auto-discovers `\\.\pipe\verge-mihomo`, `MihomoParty*`, `ClashParty*`, `FlClash*`, `clash-nyanpasu*`, and loopback controllers (even when TCP controller ports are disabled); supports concurrent group delay speedtesting, one-click node switching with read-back verification, `Rule / Global / Direct` mode switching, and live `/connections` + `/rules` Rule-Hit X-Ray with Fake-IP (`198.18.0.0/15`) tagging.
-2. **Compact `/embed` View & Live Local Rule-Providers (`/providers/*`)**: Embed `http://127.0.0.1:8766/embed?theme=dark` inside client webviews (scoped `frame-ancestors 'self' http://127.0.0.1:* http://localhost:* tauri://localhost`, while `/` keeps strict `X-Frame-Options: DENY`), subscribe to `/providers/direct.yaml`, `/providers/proxy.yaml`, or `/providers/override.js`, or drop in the standalone [`integrations/netcompass-override.js`](./integrations/netcompass-override.js) script.
-3. **100% Offline Subscription YAML Auditor (`subscription_audit.py`)**: Pure-memory `yaml.safe_load` static audit catching `0.0.0.0` unauthenticated controllers, missing `fake-ip-filter` entries, `tun` + `dns: false` deadlocks, port conflicts, missing `MATCH`, and Steam mis-routing — outputting a score and copyable Merge patch without echoing credentials or server IPs.
+1. **Win32 Named Pipe + Loopback HTTP Kernel Cockpit (`kernel_bridge.py`)**: Auto-discovers `\\.\pipe\verge-mihomo`, `MihomoParty*`, `ClashParty*`, `FlClash*`, `clash-nyanpasu*`, and loopback controllers; supports concurrent group delay speedtesting with one-click fastest-node switch, `Rule / Global / Direct` mode switching, live `/connections` + `/rules` Rule-Hit X-Ray (with one-click `🔍` jump from any Overview endpoint row), and Fake-IP (`198.18.0.0/15`) tagging.
+2. **Compact `/embed` View, Live Local Rule-Providers (`/providers/*`) & Tray Shortcuts**: Embed `http://127.0.0.1:8766/embed?theme=dark` inside client webviews (scoped `frame-ancestors` including Windows Tauri v2 `http(s)://tauri.localhost`, while `/` enforces `X-Frame-Options: DENY`), subscribe to `/providers/direct.yaml`, `/providers/proxy.yaml`, or hardened `/providers/override.js` (smart selector + `MATCH` fallback + empty-group crash guard), or use the pure-Win32 system tray for one-click background health scan, non-admin DNS flush, and `/embed` URL copy.
+3. **100% Offline Subscription YAML Auditor (`subscription_audit.py`) & 7-Tool Read-Only MCP (`--mcp`)**: Drag & drop or paste YAML (<=2 MB) for **12 deep static checks** (3-color DFS circular proxy-group detection, empty proxy groups, missing `rule-providers` in `RULE-SET`, exposed `0.0.0.0` controller, missing `fake-ip-filter`, `tun` + `dns: false`, DoH bootstrap deadlock without IP `default-nameserver`, overseas-only DNS without CN policy, undefined rule proxy-group refs, duplicate nodes/ports, missing `MATCH`, Steam mis-routing) with a clean single-block Merge fix patch and zero credential/IP echo; exposes `inspect_clash_kernel`, `inspect_clash_rule_hits`, and `audit_clash_subscription` alongside 4 core diagnostic tools over read-only MCP stdio.
 
 ---
 
 ## Intelligent Features
 
 - **0–100 Health Score Gauge, Shareable PNG Poster Card & Instant SSE Topology**: Animated SVG score ring (`S/A/B/C/D`) with 4-dimension scores, 5-scan session timeline, directed causal root-cause convergence, Before → After repair battle report, pure-Canvas auto-sanitized **PNG Diagnostic Poster** (dual-theme, instant download + clipboard copy), and native 60–144Hz offscreen-sprite batched animations.
-- **Zero-Dependency Native Win32 Engine & RFC 8305 Happy Eyeballs**: Direct Win32 `ctypes` probes (`win32_net.py`) replace slow PowerShell/`tasklist` subprocesses, cutting local 13-layer inspection by **46×** (`~6,000ms → ~130ms`); 120ms-staggered Happy Eyeballs multi-IP racing + pooled HTTP/DoH clients speed up full scans by **4×** and prevent multi-IP false-negative timeouts.
+- **Zero-Dependency Native Win32 Engine, Active Protocol Sniffing & Core Algorithms**: Direct Win32 `ctypes` probes (`win32_net.py`) with single-pass PID port attribution cut local 13-layer inspection by **46×** (`~6,000ms → ~130ms`); active zero-egress SOCKS5 + HTTP `CONNECT` handshake sniffing distinguishes true `Mixed / HTTP / SOCKS5` proxies from unrelated web services; includes Mihomo-inspired `OverrideMatcher` suffix Trie + IPv4/IPv6 CIDR matching, Tailscale-style Captive Portal detection, RFC 8305 Happy Eyeballs multi-IP racing, RFC 3550 jitter, and fast-fail deterministic probes.
 - **Inline Per-Endpoint Route Switch & Top-Card Proxy Port Switcher**: Flip any endpoint directly between Proxy and Direct (`POST /api/repair/switch-route`) right inside the Overview table with automatic WinINet backup and instant rescan; switch or enable local proxy ports directly from the top System Proxy card (`GET /api/proxy-ports`, explicit `auto / http / socks5`, dead-port gate).
 - **Auto-Discovery of Live Local Proxy Ports**: Detects active proxy ports automatically and enables safety-gated one-click repointing (`/api/repair/repoint-proxy`) with automatic backup when system proxy points to a dead port.
 - **Context-Aware Natural-Language Symptom Matcher (Zero API Key)**: Matches plain symptoms or raw error logs and cross-references your live diagnostic report to surface the exact root cause and repair action.

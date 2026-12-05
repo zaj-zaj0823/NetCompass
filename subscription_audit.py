@@ -10,10 +10,13 @@
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import json
 import os
+import re
 from pathlib import Path
 from typing import Any, Callable, Optional
+from urllib.parse import urlparse
 
 try:
     import yaml
@@ -119,16 +122,38 @@ def render_override_js(
     fakeip_flag = "true" if include_fake_ip_fix else "false"
 
     return (
-        "// NetCompass · 网罗盘 动态覆写脚本 (v0.2.0)\n"
+        "// NetCompass · 网罗盘 动态覆写脚本 (v0.2.1)\n"
         "// 适用客户端：Clash Verge Rev（全局扩展脚本）/ Clash Party·Mihomo Party（覆写）/ FlClash\n"
         f"// 本机面板内嵌地址：http://127.0.0.1:{int(server_port)}/embed\n"
-        "// 特性：安全前置注入直连/代理规则 + 自动识别订阅主代理组 + 补全防断网 fake-ip-filter（绝不覆盖原订阅节点）\n\n"
+        "// 特性：安全前置注入直连/代理规则 + 智能识别主代理组（兼容 MATCH 回退与空组保护）+ 补全防断网 fake-ip-filter\n\n"
         "function _pickProxyGroup(config) {\n"
         "  const groups = Array.isArray(config['proxy-groups']) ? config['proxy-groups'] : [];\n"
-        "  const exact = groups.find(g => g && String(g.name || '').toUpperCase() === 'PROXY');\n"
-        "  if (exact) return exact.name;\n"
-        "  const sel = groups.find(g => g && String(g.type || '').toLowerCase() === 'select' && String(g.name || '').toUpperCase() !== 'GLOBAL');\n"
-        "  return (sel && sel.name) ? sel.name : 'PROXY';\n"
+        "  const valid = groups.filter(g => g && typeof g.name === 'string' && g.name.trim());\n"
+        "  if (valid.length === 0) return null;\n"
+        "  const names = valid.map(g => g.name.trim());\n"
+        "  const nameSet = new Set(names);\n"
+        "  const preferred = ['PROXY', 'Proxy', '节点选择', '代理', '🚀 节点选择', '🔰 节点选择', '✈️ 节点选择', '手动切换'];\n"
+        "  for (const cand of preferred) {\n"
+        "    if (nameSet.has(cand)) return cand;\n"
+        "  }\n"
+        "  const rules = Array.isArray(config.rules) ? config.rules : [];\n"
+        "  const matchRule = rules.find(r => typeof r === 'string' && /^\\s*MATCH\\s*,/i.test(r));\n"
+        "  if (matchRule) {\n"
+        "    const parts = matchRule.split(',').map(s => s.trim()).filter(Boolean);\n"
+        "    const target = parts.length >= 2 ? parts[1] : '';\n"
+        "    if (target && nameSet.has(target) && !/^(DIRECT|REJECT|GLOBAL)$/i.test(target)) return target;\n"
+        "  }\n"
+        "  const skipRe = /^(GLOBAL|DIRECT|REJECT)$/i;\n"
+        "  const skipLocalRe = /(国内|直连|本地|广告|拦截|屏蔽|direct|reject|adblock)/i;\n"
+        "  const sel = valid.find(g => String(g.type || '').toLowerCase() === 'select' && !skipRe.test(g.name.trim()) && !skipLocalRe.test(g.name.trim()));\n"
+        "  if (sel) return sel.name.trim();\n"
+        "  const fb = valid.find(g => !skipRe.test(g.name.trim()) && !skipLocalRe.test(g.name.trim()));\n"
+        "  return fb ? fb.name.trim() : null;\n"
+        "}\n\n"
+        "function _ruleKey(rule) {\n"
+        "  const parts = String(rule || '').split(',').map(s => s.trim());\n"
+        "  if (parts.length < 2) return String(rule || '').trim().toLowerCase();\n"
+        "  return `${parts[0].toUpperCase()},${parts[1].toLowerCase()}`;\n"
         "}\n\n"
         "function main(config, profileName) {\n"
         "  if (!config || typeof config !== 'object') return config;\n"
@@ -137,26 +162,23 @@ def render_override_js(
         f"  const proxyBase = {proxy_json};\n"
         "  const extraRules = [\n"
         "    ...directBase.map(r => `${r},DIRECT`),\n"
-        "    ...proxyBase.map(r => `${r},${targetGroup}`),\n"
+        "    ...(targetGroup ? proxyBase.map(r => `${r},${targetGroup}`) : []),\n"
         "  ];\n"
         "  const existing = Array.isArray(config.rules) ? config.rules : [];\n"
-        "  const existingSet = new Set(existing.map(x => String(x).trim()));\n"
-        "  const toPrepend = extraRules.filter(r => !existingSet.has(r));\n"
+        "  const existingKeys = new Set(existing.map(_ruleKey));\n"
+        "  const toPrepend = extraRules.filter(r => !existingKeys.has(_ruleKey(r)));\n"
         "  config.rules = [...toPrepend, ...existing];\n\n"
-        f"  if ({fakeip_flag}) {{\n"
-        "    config.dns = (config.dns && typeof config.dns === 'object') ? config.dns : {};\n"
-        "    if (String(config.dns['enhanced-mode'] || '').toLowerCase() === 'fake-ip') {\n"
-        "      const curFilters = Array.isArray(config.dns['fake-ip-filter']) ? config.dns['fake-ip-filter'] : [];\n"
-        "      const filterSet = new Set(curFilters.map(x => String(x).trim().toLowerCase()));\n"
-        f"      const recommended = {fakeip_json};\n"
-        "      for (const item of recommended) {\n"
-        "        if (!filterSet.has(item.toLowerCase())) {\n"
-        "          curFilters.push(item);\n"
-        "          filterSet.add(item.toLowerCase());\n"
-        "        }\n"
+        f"  if ({fakeip_flag} && config.dns && typeof config.dns === 'object' && String(config.dns['enhanced-mode'] || '').toLowerCase() === 'fake-ip') {{\n"
+        "    const curFilters = Array.isArray(config.dns['fake-ip-filter']) ? config.dns['fake-ip-filter'] : [];\n"
+        "    const filterSet = new Set(curFilters.map(x => String(x).trim().toLowerCase()));\n"
+        f"    const recommended = {fakeip_json};\n"
+        "    for (const item of recommended) {\n"
+        "      if (!filterSet.has(item.toLowerCase())) {\n"
+        "        curFilters.push(item);\n"
+        "        filterSet.add(item.toLowerCase());\n"
         "      }\n"
-        "      config.dns['fake-ip-filter'] = curFilters;\n"
         "    }\n"
+        "    config.dns['fake-ip-filter'] = curFilters;\n"
         "  }\n"
         "  return config;\n"
         "}\n"
@@ -260,9 +282,11 @@ def audit_subscription_yaml(raw_yaml_text: str) -> dict[str, Any]:
                 }
             )
 
-    # 4. DNS 配置完整度与 TUN 依赖检查
+    # 4. DNS 配置完整度、引导死锁与 TUN 依赖检查
     dns_enable = bool(dns_cfg.get("enable", False))
     tun_enable = bool(tun_cfg.get("enable", False))
+    dns_bootstrap_deadlock = False
+    dns_cn_slow_risk = False
     if tun_enable and not dns_enable:
         issues.append(
             {
@@ -274,7 +298,8 @@ def audit_subscription_yaml(raw_yaml_text: str) -> dict[str, Any]:
             }
         )
     elif dns_enable:
-        nameservers = dns_cfg.get("nameserver") if isinstance(dns_cfg.get("nameserver"), list) else []
+        nameservers = [str(x).strip() for x in (dns_cfg.get("nameserver") if isinstance(dns_cfg.get("nameserver"), list) else []) if str(x).strip()]
+        default_ns = [str(x).strip() for x in (dns_cfg.get("default-nameserver") if isinstance(dns_cfg.get("default-nameserver"), list) else []) if str(x).strip()]
         if not nameservers:
             issues.append(
                 {
@@ -285,8 +310,130 @@ def audit_subscription_yaml(raw_yaml_text: str) -> dict[str, Any]:
                     "fix": "至少配置国内 DoH/DNS（如 `https://dns.alidns.com/dns-query` / `223.5.5.5`）。",
                 }
             )
+        else:
+            def _extract_dns_host(entry: str) -> str:
+                cleaned = entry.split("#", 1)[0].strip()
+                if "://" in cleaned:
+                    try:
+                        return (urlparse(cleaned).hostname or "").strip()
+                    except ValueError:
+                        return ""
+                # strip optional port for IPv4/host:port or [v6]:port
+                if cleaned.startswith("["):
+                    return cleaned.split("]", 1)[0].lstrip("[")
+                return cleaned.split(":", 1)[0].strip()
 
-    # 5. 规则完整性与宽泛误伤检测
+            def _is_ip_literal(host: str) -> bool:
+                if not host:
+                    return False
+                try:
+                    ipaddress.ip_address(host)
+                    return True
+                except ValueError:
+                    return False
+
+            has_domain_doh = any(
+                "://" in ns
+                and not ns.lower().startswith(("dhcp://", "rcode://"))
+                and not _is_ip_literal(_extract_dns_host(ns))
+                for ns in nameservers
+            )
+            has_ip_bootstrap = any(
+                dn.lower() == "system"
+                or dn.lower().startswith("dhcp://")
+                or _is_ip_literal(_extract_dns_host(dn))
+                for dn in default_ns
+            )
+            if has_domain_doh and not has_ip_bootstrap:
+                dns_bootstrap_deadlock = True
+                issues.append(
+                    {
+                        "code": "DNS_BOOTSTRAP_DEADLOCK",
+                        "severity": "critical",
+                        "title": "DoH/DoT 域名上游缺少纯 IP 引导 DNS（default-nameserver）",
+                        "detail": "nameserver 使用了域名型加密 DNS（如 https://... 或 tls://...），但 default-nameserver 缺失或不含纯 IP 地址，内核可能无法自举解析 DoH 域名本身。",
+                        "fix": "在 `dns.default-nameserver` 填入纯 IP 上游（如 `223.5.5.5`、`119.29.29.29`）。",
+                    }
+                )
+
+            overseas_dns_hosts = {"8.8.8.8", "8.8.4.4", "1.1.1.1", "1.0.0.1", "9.9.9.9", "dns.google", "cloudflare-dns.com", "dns.quad9.net"}
+            ns_hosts = [_extract_dns_host(ns).lower() for ns in nameservers if _extract_dns_host(ns)]
+            has_cn_policy = bool(dns_cfg.get("nameserver-policy") or dns_cfg.get("direct-nameserver") or dns_cfg.get("fallback"))
+            if ns_hosts and all(h in overseas_dns_hosts for h in ns_hosts) and not has_cn_policy:
+                dns_cn_slow_risk = True
+                issues.append(
+                    {
+                        "code": "DNS_NO_CN_POLICY",
+                        "severity": "warning",
+                        "title": "主 DNS 全部为海外节点且未配置国内分流策略",
+                        "detail": "所有域名均交由海外 DNS（如 8.8.8.8 / 1.1.1.1）解析且未设 `nameserver-policy`，国内网站与视频/游戏 CDN 可能被分配海外节点导致明显降速。",
+                        "fix": "建议补充 `dns.nameserver-policy` 将 `geosite:cn` / `+.cn` 交由国内 DNS（如 `223.5.5.5`）解析。",
+                    }
+                )
+
+    # 4.5 策略组结构校验：空策略组 + 3 色 DFS 循环引用检测（如 A -> B -> A 会直接导致 Mihomo 启动失败）
+    defined_group_names = {str(g.get("name") or "").strip() for g in groups if isinstance(g, dict) and str(g.get("name") or "").strip()}
+    rule_providers = parsed.get("rule-providers") if isinstance(parsed.get("rule-providers"), dict) else {}
+    empty_groups: list[str] = []
+    group_adj: dict[str, list[str]] = {}
+    for g in groups:
+        if not isinstance(g, dict):
+            continue
+        gname = str(g.get("name") or "").strip()
+        if not gname:
+            continue
+        g_proxies = [str(x).strip() for x in (g.get("proxies") if isinstance(g.get("proxies"), list) else []) if str(x).strip()]
+        g_use = [str(x).strip() for x in (g.get("use") if isinstance(g.get("use"), list) else []) if str(x).strip()]
+        inc_all = bool(g.get("include-all") or g.get("include-all-proxies") or g.get("include-all-providers"))
+        if not g_proxies and not g_use and not inc_all:
+            empty_groups.append(gname)
+        group_adj[gname] = [m for m in g_proxies if m in defined_group_names]
+
+    if empty_groups:
+        issues.append(
+            {
+                "code": "EMPTY_PROXY_GROUP",
+                "severity": "warning",
+                "title": f"发现 {len(empty_groups)} 个空策略组（未配置节点或 provider）",
+                "detail": f"空策略组：{', '.join(empty_groups[:4])}，可能导致 Mihomo 启动报空组错误或无法切换出口。",
+                "fix": "为这些策略组补充 `proxies` / `use` 或 `include-all: true`。",
+            }
+        )
+
+    # 3-color DFS 检测策略组有向环（0=未访, 1=栈中, 2=已完成）
+    dfs_color: dict[str, int] = {}
+    cycle_path: list[str] = []
+
+    def _dfs_cycle(u: str, stack: list[str]) -> bool:
+        dfs_color[u] = 1
+        stack.append(u)
+        for v in group_adj.get(u, []):
+            c = dfs_color.get(v, 0)
+            if c == 1:
+                idx = stack.index(v)
+                cycle_path.extend(stack[idx:] + [v])
+                return True
+            if c == 0 and _dfs_cycle(v, stack):
+                return True
+        stack.pop()
+        dfs_color[u] = 2
+        return False
+
+    for gn in group_adj:
+        if dfs_color.get(gn, 0) == 0 and _dfs_cycle(gn, []):
+            break
+    if cycle_path:
+        issues.append(
+            {
+                "code": "CIRCULAR_PROXY_GROUP",
+                "severity": "critical",
+                "title": "检测到策略组循环引用（会直接导致内核无法启动）",
+                "detail": f"循环链：{' → '.join(cycle_path[:6])}。策略组彼此引用会导致 Mihomo 解析死循环报错。",
+                "fix": "断开循环链中的相互引用，使出口最终落到具体节点或 DIRECT/REJECT。",
+            }
+        )
+
+    # 5. 规则完整性、无效策略组/规则集引用与宽泛误伤检测
     rule_strs = [str(r).strip() for r in rules if str(r).strip()]
     has_match = any(r.upper().startswith("MATCH,") or r.upper().startswith("FINAL,") for r in rule_strs)
     if rule_strs and not has_match:
@@ -299,10 +446,64 @@ def audit_subscription_yaml(raw_yaml_text: str) -> dict[str, Any]:
                 "fix": "在 rules 末尾补全 `MATCH,PROXY`（或你的主代理策略组名）。",
             }
         )
-    broad_direct = [
-        r for r in rule_strs
-        if r.upper().endswith(",DIRECT") and any(tok in r.lower() for tok in (",com,", ",org,", ",net,", "steampowered", "openai", "github.com"))
-    ]
+
+    if defined_group_names or (proxy_names and not proxy_providers):
+        valid_targets = {"DIRECT", "REJECT", "REJECT-DROP", "REJECT-NO-DROP", "PASS", "COMPATIBLE", "GLOBAL"} | defined_group_names | set(proxy_names)
+        rule_modifiers = {"no-resolve", "src"}
+        invalid_refs: list[str] = []
+        seen_inv: set[str] = set()
+        invalid_rp_refs: list[str] = []
+        seen_rp: set[str] = set()
+        for r in rule_strs:
+            upper_r = r.upper()
+            if upper_r.startswith(("AND,", "OR,", "NOT,", "SUB-RULE,")):
+                continue
+            parts = [p.strip() for p in r.split(",") if p.strip()]
+            if len(parts) < 2:
+                continue
+            if parts[0].upper() == "RULE-SET" and len(parts) >= 3:
+                rp_name = parts[1]
+                if rp_name and rp_name not in rule_providers and rp_name not in seen_rp:
+                    seen_rp.add(rp_name)
+                    invalid_rp_refs.append(rp_name)
+            while len(parts) > 2 and parts[-1].lower() in rule_modifiers:
+                parts.pop()
+            target = parts[-1]
+            if target and target not in valid_targets and target.upper() not in valid_targets and target not in seen_inv:
+                seen_inv.add(target)
+                invalid_refs.append(target)
+        if invalid_refs:
+            sample_refs = ", ".join(invalid_refs[:4])
+            issues.append(
+                {
+                    "code": "INVALID_RULE_GROUP_REF",
+                    "severity": "critical",
+                    "title": f"分流规则引用了 {len(invalid_refs)} 个不存在的策略组/节点",
+                    "detail": f"检测到规则指向未定义目标：{sample_refs}。Mihomo / Clash 加载时通常会直接报 `proxy group not found` 导致配置失效。",
+                    "fix": "修正 rules 中的策略组名称，或使用 NetCompass 覆写脚本自动匹配订阅真实主代理组。",
+                }
+            )
+        if invalid_rp_refs:
+            issues.append(
+                {
+                    "code": "INVALID_RULE_PROVIDER_REF",
+                    "severity": "critical",
+                    "title": f"RULE-SET 引用了 {len(invalid_rp_refs)} 个未定义的 rule-providers",
+                    "detail": f"缺失的 rule-provider：{', '.join(invalid_rp_refs[:4])}，内核加载时会报 rule-provider not found。",
+                    "fix": "在 `rule-providers:` 中补齐对应规则集定义，或删除失效的 `RULE-SET` 条目。",
+                }
+            )
+
+    def _is_broad_direct_risk(rule_line: str) -> bool:
+        if not rule_line.upper().endswith(",DIRECT"):
+            return False
+        low = rule_line.lower()
+        # DOMAIN,api.steampowered.com,DIRECT 为精准端点直连，不误报；但宽泛 DOMAIN-SUFFIX,steampowered.com 或商店/社区/openai/github 误直连需预警
+        if low.startswith("domain,api.steampowered.com,"):
+            return False
+        return any(tok in low for tok in (",com,", ",org,", ",net,", "steampowered.com", "steamcommunity.com", "openai", "github.com"))
+
+    broad_direct = [r for r in rule_strs if _is_broad_direct_risk(r)]
     if broad_direct:
         issues.append(
             {
@@ -336,17 +537,46 @@ def audit_subscription_yaml(raw_yaml_text: str) -> dict[str, Any]:
             }
         )
 
-    # 生成可直接贴入 Merge 覆写的修复补丁
+    # 生成单一干净的 Merge 修复补丁（合并所有 dns: 子项；开启 dns.enable: true 时必带可用 nameserver 防坏补丁）
+    dns_patch_lines: list[str] = []
+    need_enable_dns = (tun_enable and not dns_enable) or (bool(missing_filters) and not dns_enable)
+    if need_enable_dns:
+        dns_patch_lines.extend([
+            "  enable: true",
+            "  default-nameserver:",
+            "    - 223.5.5.5",
+            "    - 119.29.29.29",
+            "  nameserver:",
+            "    - https://dns.alidns.com/dns-query",
+        ])
+    elif dns_bootstrap_deadlock:
+        dns_patch_lines.extend([
+            "  default-nameserver:",
+            "    - 223.5.5.5",
+            "    - 119.29.29.29",
+        ])
+    if dns_cn_slow_risk:
+        dns_patch_lines.extend([
+            "  nameserver-policy:",
+            "    'geosite:cn,private':",
+            "      - 223.5.5.5",
+            "      - 119.29.29.29",
+        ])
     if missing_filters:
-        patch_merge_lines.append("dns:")
-        patch_merge_lines.append("  enable: true")
-        patch_merge_lines.append("  fake-ip-filter:")
+        dns_patch_lines.append("  fake-ip-filter:")
         for mf in RECOMMENDED_FAKE_IP_FILTERS:
-            patch_merge_lines.append(f"    - '{mf}'")
-    elif tun_enable and not dns_enable:
-        patch_merge_lines.extend(["dns:", "  enable: true", "  nameserver:", "    - https://dns.alidns.com/dns-query"])
+            dns_patch_lines.append(f"    - '{mf}'")
 
-    merge_patch = "\n".join(patch_merge_lines) if patch_merge_lines else "# 当前订阅结构良好，无需额外 Merge 补丁；如需同步 NetCompass 分流规则请使用右侧 override.js。"
+    if dns_patch_lines:
+        patch_merge_lines.append("dns:")
+        patch_merge_lines.extend(dns_patch_lines)
+
+    if patch_merge_lines:
+        merge_patch = "\n".join(patch_merge_lines)
+    elif issues:
+        merge_patch = "# 已检出需修正的策略组/规则结构问题（无法仅靠简单 Merge 补丁自动覆写），请按上方逐条建议修正原配置后重新体检。"
+    else:
+        merge_patch = "# 当前订阅结构良好，无需额外 Merge 补丁；如需同步 NetCompass 分流规则请使用右侧 override.js。"
 
     crit_cnt = sum(1 for i in issues if i["severity"] == "critical")
     warn_cnt = sum(1 for i in issues if i["severity"] == "warning")
@@ -607,6 +837,7 @@ def install_override_script_to_client(
         "client": chosen["client"],
         "script_path_masked": chosen["script_path_masked"],
         "backup_path": backup_path,
+        "backup_filename": Path(backup_path).name if backup_path else "",
         "import_tip": chosen["import_tip"],
         "message": f"已将 NetCompass 覆写脚本安全写入「{chosen['client']}」（{chosen['script_path_masked']}）。{chosen['import_tip']}",
     }

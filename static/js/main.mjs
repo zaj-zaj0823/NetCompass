@@ -5,7 +5,7 @@ import { addCustomBypassNow, applyIntranetBypass, askAiForClientMenu, changeServ
 import { clearCustomPort, renderFilteredEndpoints, retestEndpointRow, runScan, setEndpointFilter, testCustomPort } from "./scan.mjs";
 import { api, safeStorageGet, safeStorageRemove, safeStorageSet, state } from "./state.mjs";
 import { copyGitHubIssueMd, copyShareCard, exportDiagnosticPosterPng, exportJsonReport, exportReport, handleTopoJump, isModalOpen, makeDesktopShortcut, renderSentinelState, showShortcutHelp, switchTab, syncThemeToggleLabel, toast, toggleGeekMode, toggleSentinel, toggleTheme } from "./ui.mjs";
-import { copyRawArg, handleSubYamlFile, initKernelCredInputs, initSubYamlDropZone, installClientOverrideNow, loadIntegrationsInfo, loadKernelStatus, refreshKernelConnections, runKernelDelayTest, runSubscriptionAudit, selectKernelGroup, switchKernelModeNow, switchKernelNodeNow } from "./kernel.mjs";
+import { copyRawArg, handleSubYamlFile, initKernelCredInputs, initSubYamlDropZone, installClientOverrideNow, jumpToKernelRuleHit, loadIntegrationsInfo, loadKernelStatus, refreshKernelConnections, runKernelDelayTest, runSubscriptionAudit, selectKernelGroup, switchKernelModeNow, switchKernelNodeNow } from "./kernel.mjs";
 
 export async function initBootstrap() {
   const data = await api("/api/bootstrap");
@@ -19,8 +19,9 @@ export async function initBootstrap() {
     document.getElementById("serverPortInput").value = data.server_port;
   }
   const verEl = document.getElementById("sideVersionBadge");
-  if (verEl && data.version) {
-    verEl.textContent = `v${data.version}`;
+  if (data.version) {
+    state.version = data.version;
+    if (verEl) verEl.textContent = `v${data.version}`;
   }
   if (data.sentinel) {
     renderSentinelState(data.sentinel);
@@ -91,6 +92,7 @@ export function dispatchUiAction(el, ev) {
     case "test-single-app": return testSingleApp(arg);
     case "retest-ep-row": return retestEndpointRow(arg, arg2, el);
     case "switch-ep-route": return switchEndpointRouteNow(arg, arg2, el.dataset.route || "", el.dataset.host || "", el);
+    case "inspect-rule-hit": return jumpToKernelRuleHit(arg);
     case "open-switch-port": return openSwitchProxyPortModal();
     case "delete-app": return deleteApp(arg);
     case "apply-recognized-app": return applyRecognizedCatalogApp(Number(arg));
@@ -182,8 +184,12 @@ export function dispatchUiAction(el, ev) {
     case "clear-sub-audit": {
       const ta = document.getElementById("subAuditInput");
       const out = document.getElementById("subAuditResult");
+      const badge = document.getElementById("subAuditFileBadge");
+      const finp = document.getElementById("subYamlFileInput");
       if (ta) ta.value = "";
       if (out) out.innerHTML = "";
+      if (badge) { badge.style.display = "none"; badge.innerHTML = ""; }
+      if (finp) finp.value = "";
       return;
     }
     default: return;

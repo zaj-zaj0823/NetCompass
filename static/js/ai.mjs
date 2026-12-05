@@ -178,7 +178,7 @@ export async function openAiWithQuestion(questionText) {
   const baseInput = document.getElementById("aiBaseUrl");
   const hasKey = Boolean(keyInput && keyInput.value.trim());
   const baseUrl = (baseInput && baseInput.value.trim()) || "";
-  const isLocalOllama = baseUrl.includes("127.0.0.1") || baseUrl.includes("localhost");
+  const isLocalOllama = /(?:127\.0\.0\.1|localhost|\[::1\])/i.test(baseUrl);
 
   if (hasKey || isLocalOllama) {
     toast("已自动填入针对该问题的提问，正在使用你的 AI 接口问诊...");
@@ -406,7 +406,8 @@ export async function runAiDiagnosis() {
     });
     const fetchOpts = { method: "POST", headers: reqHeaders, body: reqBody };
     if (abortCtrl) fetchOpts.signal = abortCtrl.signal;
-    const streamTimer = abortCtrl ? setTimeout(() => { try { abortCtrl.abort(); } catch (_) {} }, 90000) : null;
+    let streamTimedOut = false;
+    const streamTimer = abortCtrl ? setTimeout(() => { streamTimedOut = true; try { abortCtrl.abort(); } catch (_) {} }, 90000) : null;
     let resp;
     try {
       resp = await fetch("/api/ai/diagnose-stream", fetchOpts);
@@ -479,7 +480,12 @@ export async function runAiDiagnosis() {
     const res = await api("/api/ai/diagnose", abortCtrl ? { method: "POST", body: reqBody, signal: abortCtrl.signal } : { method: "POST", body: reqBody });
     finalizeResult(res);
   } catch (e) {
-    if (!e || e.name !== "AbortError") {
+    if (streamTimedOut) {
+      const msg = "AI 流式响应超过 90 秒超时，请重试或切换更快的模型/接口";
+      toast(msg, "bad");
+      tagEl.textContent = "调用超时";
+      outEl.textContent = "错误: " + msg;
+    } else if (!e || e.name !== "AbortError") {
       const msg = (e && e.message) || "AI 调用异常";
       toast(msg, "bad");
       tagEl.textContent = "调用失败";
@@ -690,7 +696,7 @@ export async function runScreenshotDiagnosis() {
   const api_key = (keyInput && keyInput.value.trim()) || "";
   const proxy_mode = document.getElementById("aiProxyMode").value;
   const user_question = document.getElementById("aiQuestion").value.trim() || "请帮我从这张报错截图中提取错误原因并定位解决办法。";
-  const isLocalOllama = base_url.includes("127.0.0.1") || base_url.includes("localhost");
+  const isLocalOllama = /(?:127\.0\.0\.1|localhost|\[::1\])/i.test(base_url);
 
   if (!api_key && !isLocalOllama) {
     if (keyInput) keyInput.focus();
@@ -782,6 +788,21 @@ export async function runScreenshotDiagnosis() {
       applyBtn.textContent = `✨ 一键将 AI 推荐规则「${res.suggested_app.name}」加入适配中心`;
       applyBtn.style.display = "inline-flex";
     }
+    // 写入多轮上下文记忆，确保后续纯文字追问能承接截图诊断结论
+    const qNorm = res.normalized_question || user_question;
+    state.aiChatHistory.push(
+      { role: "user", content: `[报错截图识图提问] ${qNorm}` },
+      { role: "assistant", content: String(res.diagnosis_markdown || "").slice(0, 2200) },
+    );
+    if (state.aiChatHistory.length > 10) {
+      state.aiChatHistory = state.aiChatHistory.slice(-10);
+    }
+    const hintEl = document.getElementById("aiFollowupHint");
+    if (hintEl) {
+      const turns = Math.floor(state.aiChatHistory.length / 2);
+      hintEl.textContent = `当前已连续对话 ${turns} 轮（已记住本次截图结论，可直接输入文字追问，或点右上角开启新话题）。`;
+    }
+    renderAiSmartFollowups(state.report, res.diagnosis_markdown || "");
     // 识图成功后自动释放内存中的 base64 截图，防止后续纯文字追问误重传旧图并长期占用内存
     clearScreenshot();
     toast("截图识别与原因定位完成！（已自动释放截图内存，可直接文字追问）", "ok");

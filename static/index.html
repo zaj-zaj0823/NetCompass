@@ -35,7 +35,7 @@
       </div>
       <div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-bottom:6px;">
         <span class="badge b-mono" id="sidePortBadge" style="cursor:pointer;" data-act="switch-tab" data-arg="repair">网站端口: --</span>
-        <span class="badge b-mono" id="sideVersionBadge">v0.2.0</span>
+        <span class="badge b-mono" id="sideVersionBadge">v0.2.1</span>
       </div>
       <div>只看不乱改 · 改前必备份</div>
       <div>个人 Key 绝不存硬盘</div>
@@ -53,7 +53,7 @@
         <strong>NetCompass · 嵌入版</strong>
       </div>
       <div class="embed-tabs">
-        <button type="button" class="small secondary embed-nav-btn active" data-act="switch-tab" data-arg="overview">1. 体检</button>
+        <button type="button" class="small secondary embed-nav-btn active" data-act="switch-tab" data-arg="overview">1. 体检 <span id="embedNavBadge"></span></button>
         <button type="button" class="small secondary embed-nav-btn" data-act="switch-tab" data-arg="apps">2. 软件</button>
         <button type="button" class="small secondary embed-nav-btn" data-act="switch-tab" data-arg="repair">3. 修复</button>
         <button type="button" class="small secondary embed-nav-btn" data-act="switch-tab" data-arg="ai">4. AI</button>
@@ -393,7 +393,7 @@
         </div>
         <div class="card" id="cardSyncOverride">
           <strong>2. 一键优化“国内直连 + 海外加速”分流白名单</strong>
-          <p class="muted">把你刚才勾选的软件规则自动写入系统白名单：让国内网站和游戏测区接口直接走本地网络（避免国内服务绕远、下载慢），同时确保商店和海外网站正常走加速。</p>
+          <p class="muted">把你刚才勾选的软件规则自动写入系统白名单：让国内网站和国服游戏/地区检测接口直接走本地网络（避免国内服务绕远、下载慢），同时确保商店和海外网站正常走加速。</p>
           <div class="btn-group">
             <button type="button" id="btnSyncOverride" data-act="sync-override">一键优化系统分流白名单</button>
             <button type="button" id="btnIntranetBypass" class="small secondary" data-act="apply-intranet-bypass">追加高校/内网直连模板</button>
@@ -498,8 +498,8 @@
       <div class="card" id="cardMcpSetup">
         <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px;">
           <div>
-            <strong>🤖 AI 编程助手接入（只读 MCP 协议 · Cursor / Claude Code / Codex / Antigravity）</strong>
-            <div class="muted">已自动填入本机绝对路径，复制即用；当 AI Agent 遇到拉库或联网报错时可直接只读排障（零写入风险）：</div>
+            <strong>🤖 AI 编程助手接入（只读 MCP 协议 · 7 个工具 · Cursor / Claude Code / Codex / Antigravity）</strong>
+            <div class="muted">已自动填入本机绝对路径，复制即用；支持 6 层网络体检、报错匹配、进程路由追踪，以及 Clash 内核态 / 规则命中 X-Ray / 离线订阅体检（严格只读零写入风险）：</div>
             <div class="preset-pills" style="margin:6px 0 0;">
               <button type="button" class="pill active" data-act="select-mcp-fmt" data-arg="cursor">Cursor / Antigravity JSON</button>
               <button type="button" class="pill" data-act="select-mcp-fmt" data-arg="claude">Claude Code 命令</button>
@@ -602,7 +602,7 @@
 
           <div class="muted" style="margin-bottom:6px;">不知道怎么提问？点下面常见困惑自动填入（会记住你的历史提问）：</div>
           <div class="preset-pills">
-            <button type="button" class="pill" data-act="fill-question" data-arg="为什么我开了加速器，国内服务或游戏测区反而变慢或地区活动异常了？">国内服务绕路变慢</button>
+            <button type="button" class="pill" data-act="fill-question" data-arg="为什么我开了加速器，国内服务或国服游戏反而变慢或地区活动异常了？">国内服务绕路变慢</button>
             <button type="button" class="pill" data-act="fill-question" data-arg="为什么 Steam 商店能打开，但下载游戏很慢或者提示无网络？">Steam 慢/无网络</button>
             <button type="button" class="pill" data-act="fill-question" data-arg="为什么 Claude / Gemini / Cursor 这类海外 AI Agent 一直连接超时或报错？">AI Agent 连不上</button>
             <button type="button" class="pill" data-act="fill-question" data-arg="为什么浏览器能上网，但命令行里的 git / pip 总是连不上？">git/pip 报错</button>
@@ -682,7 +682,7 @@
 
         <div id="kernelStatusSummary" style="margin-bottom:10px;"></div>
 
-        <details style="margin-bottom:12px;">
+        <details id="kernelManualCredsDetails" style="margin-bottom:12px;">
           <summary class="muted" style="cursor:pointer; font-size:12px;">⚙️ 可选：手动指定本机 External-Controller 端口或密钥（仅存当前页内存，绝不落盘）</summary>
           <div class="grid-2" style="margin-top:8px;">
             <label class="field">
@@ -713,7 +713,7 @@
       </div>
 
       <!-- 2. 实时连接与规则命中 X-Ray -->
-      <div class="card">
+      <div class="card" id="cardKernelXray">
         <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px;">
           <div>
             <strong>2. 实时规则命中 X-Ray（查清某域名到底命中了订阅里哪条规则、走了哪个节点）</strong>
@@ -748,12 +748,13 @@
       <div class="card">
         <div style="margin-bottom:10px;">
           <strong>4. 离线订阅 YAML 体检器（100% 本机内存解析，绝不上传、不落盘、自动剔除密码/UUID）</strong>
-          <div class="muted">快速查出订阅里的 6 大高频坑：缺失 fake-ip-filter（Windows 假断网/校园网打不开）、0.0.0.0 无密钥暴露、TUN 未开 DNS、缺 MATCH 兜底、宽泛误伤 DIRECT、端口冲突</div>
+          <div class="muted">快速查出订阅里的 9 类高频坑：缺失 fake-ip-filter（假断网/校园网）、0.0.0.0 无密钥暴露、TUN 未开 DNS、DoH 缺纯 IP 自举死锁、全海外 DNS 缺国内策略、引用不存在策略组、缺 MATCH、宽泛误伤 DIRECT、端口与重名冲突</div>
         </div>
-        <div id="subAuditDropZone" class="drop-zone" role="button" tabindex="0" data-act="click-target" data-arg="subYamlFileInput" data-enter="click-target:subYamlFileInput" style="margin-bottom:10px; padding:14px;">
-          <div>📄 拖入任意 Clash / Mihomo 订阅 <code>.yaml</code> / <code>.yml</code> 文件到这里，或点击选择本地文件</div>
-          <input id="subYamlFileInput" type="file" accept=".yaml,.yml,.txt" style="display:none;" data-change="sub-yaml-file" />
+        <div id="subAuditDropZone" class="app-dropzone" role="button" tabindex="0" data-act="click-target" data-arg="subYamlFileInput" data-enter="click-target:subYamlFileInput" style="margin-bottom:8px; padding:14px;">
+          <div>📄 拖入任意 Clash / Mihomo 订阅 <code>.yaml</code> / <code>.yml</code> 文件到这里，或点击选择本地文件（≤2 MB，纯浏览器内存读取）</div>
         </div>
+        <input id="subYamlFileInput" type="file" accept=".yaml,.yml,.txt" style="display:none;" data-change="sub-yaml-file" />
+        <div id="subAuditFileBadge" class="muted" style="font-size:12px; margin-bottom:8px; display:none;"></div>
         <label class="field">
           <span>或者直接粘贴订阅 YAML 内容进行离线体检：</span>
           <textarea id="subAuditInput" rows="5" placeholder="粘贴 Clash / Mihomo 订阅 YAML 片段（仅在你的电脑内存内解析）..."></textarea>

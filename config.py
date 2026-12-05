@@ -60,7 +60,7 @@ def run_hidden_subprocess(
     return subprocess.run(cmd, **kwargs)
 
 BASE_DIR = Path(__file__).resolve().parent
-APP_VERSION = "0.2.0"
+APP_VERSION = "0.2.1"
 BUNDLE_DIR = Path(getattr(sys, "_MEIPASS", BASE_DIR))
 RUNTIME_DIR = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else BASE_DIR
 

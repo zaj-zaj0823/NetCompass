@@ -1,6 +1,6 @@
 // NetCompass v0.2.0 ES Module — Clash / Mihomo 内核联动、原生内嵌与离线订阅体检
 import { api, escapeHtml, safeStorageGet, safeStorageRemove, safeStorageSet, state } from "./state.mjs";
-import { copyRawText, replayReveal, toast, uiConfirm } from "./ui.mjs";
+import { copyRawText, replayReveal, switchTab, toast, uiConfirm } from "./ui.mjs";
 import { renderBackups } from "./repair.mjs";
 
 const kernelState = {
@@ -66,6 +66,11 @@ export async function loadKernelStatus(silent = false) {
       method: "POST",
       body: JSON.stringify({ controller, secret }),
     });
+    const prevDisp = kernelState.overview && kernelState.overview.active_target && kernelState.overview.active_target.display;
+    const nextDisp = r && r.active_target && r.active_target.display;
+    if (prevDisp !== nextDisp || !r.connected) {
+      kernelState.lastDelayResult = null;
+    }
     kernelState.overview = r;
     renderKernelOverview(r);
     if (!silent) {
@@ -92,8 +97,12 @@ export function renderKernelOverview(data) {
       badgeEl.className = data && data.auth_required ? "badge b-warn" : "badge b-mono";
       badgeEl.textContent = data && data.auth_required ? "需要密钥 (secret)" : "未检测到内核通道";
     }
+    if (data && data.auth_required) {
+      const credsDet = document.getElementById("kernelManualCredsDetails");
+      if (credsDet) credsDet.open = true;
+    }
     const authHint = data && data.auth_required
-      ? `<div class="muted" style="margin-top:6px;">请在上方「可选：手动指定控制端口/密钥」中临时填入客户端的 secret 后点击刷新（仅存于当前页面内存）。</div>`
+      ? `<div class="muted" style="margin-top:6px;">请在下方已展开的「可选：手动指定控制端口/密钥」中临时填入客户端的 secret 后点击刷新（仅存于当前页面内存）。</div>`
       : `<div class="muted" style="margin-top:6px;">提示：Clash Verge Rev / Clash Party 启动后会自动暴露本机 Win32 命名管道免配置直连；FlClash / 其他 Mihomo 客户端可在设置中开启 <code>127.0.0.1:9097</code> 或 <code>9090</code> 外部控制端口。</div>`;
     statusEl.innerHTML = `
       <div class="issue-item ${data && data.auth_required ? "warning" : ""}">
@@ -200,31 +209,52 @@ export function renderSelectedKernelGroupNodes() {
     `;
   }
 
-  const rows = delayRes
-    ? delayRes.results.map(r => ({
-        name: r.name,
-        type: r.type,
-        delay_ms: r.delay_ms,
-        ok: r.ok,
-        error: r.error || "",
-        is_meta: false,
-      }))
-    : (group.nodes || []).map(n => ({
+  let rows;
+  if (delayRes) {
+    const testedRows = delayRes.results.map(r => ({
+      name: r.name,
+      type: r.type,
+      delay_ms: r.delay_ms,
+      ok: r.ok,
+      error: r.error || "",
+      is_meta: false,
+      untested: false,
+    }));
+    const testedSet = new Set(testedRows.map(r => r.name));
+    // 保留未测节点（含 DIRECT/REJECT 及第 41+ 项），避免测速后内置出口或超出上限节点从切换表中消失
+    const extraRows = (group.nodes || [])
+      .filter(n => !testedSet.has(n.name))
+      .map(n => ({
         name: n.name,
         type: n.type,
         delay_ms: n.delay_ms,
         ok: n.delay_ms !== null ? true : n.alive,
         error: "",
         is_meta: n.is_meta,
+        untested: true,
       }));
+    rows = [...testedRows, ...extraRows];
+  } else {
+    rows = (group.nodes || []).map(n => ({
+      name: n.name,
+      type: n.type,
+      delay_ms: n.delay_ms,
+      ok: n.delay_ms !== null ? true : n.alive,
+      error: "",
+      is_meta: n.is_meta,
+      untested: false,
+    }));
+  }
 
-  const rowsHtml = rows.slice(0, 50).map(n => {
+  const rowsHtml = rows.slice(0, 80).map(n => {
     const isNow = n.name === group.now;
     const nowTag = isNow ? `<span class="badge b-ok">当前使用</span>` : "";
     const metaTag = n.is_meta ? `<span class="badge b-mono">内置</span>` : `<span class="badge b-mono">${escapeHtml(n.type || "节点")}</span>`;
-    const delayCell = (n.delay_ms !== null && n.delay_ms !== undefined) || delayRes
-      ? _delayBadgeHtml(n.delay_ms, n.ok)
-      : `<span class="muted" style="font-size:12px;">待测速</span>`;
+    const delayCell = n.is_meta
+      ? `<span class="muted" style="font-size:12px;">内置策略</span>`
+      : ((!n.untested && ((n.delay_ms !== null && n.delay_ms !== undefined) || delayRes))
+        ? _delayBadgeHtml(n.delay_ms, n.ok)
+        : `<span class="muted" style="font-size:12px;">待测速</span>`);
     const actBtn = group.selectable
       ? (isNow
           ? `<span class="muted" style="font-size:12px;">已选中</span>`
@@ -556,20 +586,48 @@ export async function runSubscriptionAudit() {
   }
 }
 
+export async function jumpToKernelRuleHit(host) {
+  const cleanHost = String(host || "").trim();
+  const navBtns = document.querySelectorAll(".nav-btn");
+  switchTab("kernel", navBtns[4]);
+  const filterEl = document.getElementById("kernelConnFilter");
+  if (filterEl && cleanHost) {
+    filterEl.value = cleanHost;
+  }
+  const xrayCard = document.getElementById("cardKernelXray");
+  if (xrayCard) {
+    xrayCard.scrollIntoView({ behavior: "smooth", block: "center" });
+    xrayCard.classList.remove("section-flash");
+    void xrayCard.offsetWidth;
+    xrayCard.classList.add("section-flash");
+  }
+  await refreshKernelConnections();
+}
+
 export async function handleSubYamlFile(file) {
   if (!file) return;
+  const inputEl = document.getElementById("subYamlFileInput");
   if (file.size > 2 * 1024 * 1024) {
     toast("订阅文件超过 2 MB 安全上限，请先裁减", "warn");
+    if (inputEl) inputEl.value = "";
     return;
   }
   try {
     const text = await file.text();
     const ta = document.getElementById("subAuditInput");
     if (ta) ta.value = text;
+    const badge = document.getElementById("subAuditFileBadge");
+    if (badge) {
+      const kb = (file.size / 1024).toFixed(1);
+      badge.style.display = "block";
+      badge.innerHTML = `<span class="badge b-ok">✓ 已本地载入</span> <code>${escapeHtml(file.name)}</code>（${kb} KB · 仅存内存）`;
+    }
     toast(`已本地载入「${file.name}」，正在离线体检...`, "ok");
     await runSubscriptionAudit();
   } catch (e) {
     toast(`读取本地文件失败：${e.message}`, "bad");
+  } finally {
+    if (inputEl) inputEl.value = "";
   }
 }
 
@@ -577,8 +635,8 @@ export function initSubYamlDropZone() {
   const zone = document.getElementById("subAuditDropZone");
   if (!zone) return;
   const prevent = ev => { ev.preventDefault(); ev.stopPropagation(); };
-  ["dragenter", "dragover"].forEach(ev => zone.addEventListener(ev, e => { prevent(e); zone.classList.add("drag-over"); }));
-  ["dragleave", "drop"].forEach(ev => zone.addEventListener(ev, e => { prevent(e); zone.classList.remove("drag-over"); }));
+  ["dragenter", "dragover"].forEach(ev => zone.addEventListener(ev, e => { prevent(e); zone.classList.add("dragover"); }));
+  ["dragleave", "drop"].forEach(ev => zone.addEventListener(ev, e => { prevent(e); zone.classList.remove("dragover"); }));
   zone.addEventListener("drop", ev => {
     const f = ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files[0];
     if (f) handleSubYamlFile(f);

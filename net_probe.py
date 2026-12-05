@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import fnmatch
+import ipaddress
 import json
 import math
 import os
@@ -344,20 +345,145 @@ def split_proxy_override(override_str: str) -> list[str]:
     return [tok.strip() for tok in (override_str or "").split(";") if tok.strip()]
 
 
+def _normalize_override_host(raw: str) -> str:
+    """规范化 ProxyOverride 条目或待匹配主机名（剥离协议前缀、端口与 IPv6 方括号）。"""
+    s = str(raw or "").strip().lower()
+    if not s:
+        return ""
+    if "://" in s:
+        s = s.split("://", 1)[1]
+    if "/" in s:
+        # 保留 CIDR（如 10.0.0.0/8 或 fe80::/10），其它 URL 路径截断
+        head, tail = s.split("/", 1)
+        if not tail.isdigit():
+            s = head
+    if s.startswith("["):
+        end = s.find("]")
+        if end > 1:
+            return s[1:end]
+        return s.strip("[]")
+    # 剥离单冒号主机端口（如 example.com:443），但保留 IPv6 地址（多个冒号）
+    if s.count(":") == 1:
+        h_part, p_part = s.rsplit(":", 1)
+        if p_part.isdigit() or p_part == "*":
+            s = h_part
+    return s.strip()
+
+
+def _compile_safe_glob(pattern: str) -> Optional[re.Pattern[str]]:
+    """把含 * / ? 的规则编译为安全字面正则（不会把 [::1] 等方括号误当字符类）。"""
+    parts: list[str] = []
+    for ch in pattern:
+        if ch == "*":
+            parts.append(".*")
+        elif ch == "?":
+            parts.append(".")
+        else:
+            parts.append(re.escape(ch))
+    try:
+        return re.compile("^" + "".join(parts) + "$", re.IGNORECASE)
+    except re.error:
+        return None
+
+
+class OverrideMatcher:
+    """借鉴 Mihomo 倒序域名 Trie + CIDR 索引的高性能 WinINet ProxyOverride 匹配器。"""
+
+    def __init__(self, override_patterns: list[str]) -> None:
+        self.has_local = False
+        self.local_raw: str = "<local>"
+        self.exact: dict[str, str] = {}
+        self.suffix_trie: dict[str, Any] = {}
+        self.cidr_nets: list[tuple[Any, str]] = []
+        self.globs: list[tuple[re.Pattern[str], str]] = []
+
+        for raw_pat in override_patterns or []:
+            raw_s = str(raw_pat or "").strip()
+            if not raw_s:
+                continue
+            low = raw_s.lower()
+            if low == "<local>":
+                self.has_local = True
+                self.local_raw = raw_pat
+                continue
+            norm = _normalize_override_host(low)
+            if not norm:
+                continue
+            # 1. IPv4 / IPv6 CIDR（如 10.0.0.0/8、192.168.0.0/16、fe80::/10）
+            if "/" in norm and "*" not in norm and "?" not in norm:
+                try:
+                    net = ipaddress.ip_network(norm, strict=False)
+                    self.cidr_nets.append((net, raw_pat))
+                    continue
+                except ValueError:
+                    pass
+            # 2. 纯后缀通配（*.example.com 或 .example.com）写入倒序标签 Trie
+            if (norm.startswith("*.") or norm.startswith(".")) and "*" not in norm.lstrip("*.") and "?" not in norm:
+                bare = norm.lstrip("*.").strip(".")
+                if bare:
+                    node = self.suffix_trie
+                    for lbl in reversed(bare.split(".")):
+                        node = node.setdefault(lbl, {})
+                    node.setdefault("$pat", raw_pat)
+                    continue
+            # 3. 其它通配规则（如 10.* / *steampowered* / *）
+            if "*" in norm or "?" in norm:
+                rx = _compile_safe_glob(norm)
+                if rx is not None:
+                    self.globs.append((rx, raw_pat))
+                continue
+            # 4. 精确域名 / IP 字面量（含 [::1] 归一化为 ::1）
+            try:
+                ip_norm = str(ipaddress.ip_address(norm))
+                self.exact.setdefault(ip_norm, raw_pat)
+            except ValueError:
+                self.exact.setdefault(norm, raw_pat)
+
+    def match(self, host: str) -> tuple[bool, Optional[str]]:
+        h = _normalize_override_host(host)
+        if not h:
+            return False, None
+        # <local> 仅匹配无点号且非 IPv6（不含冒号）的内网短主机名
+        if self.has_local and "." not in h and ":" not in h:
+            return True, self.local_raw
+        # 1. 精确匹配（O(1)）
+        ip_obj = None
+        if h in self.exact:
+            return True, self.exact[h]
+        try:
+            ip_obj = ipaddress.ip_address(h)
+            canon_ip = str(ip_obj)
+            if canon_ip in self.exact:
+                return True, self.exact[canon_ip]
+        except ValueError:
+            ip_obj = None
+        # 2. CIDR 匹配（仅对合法 IP）
+        if ip_obj is not None and self.cidr_nets:
+            for net, raw_pat in self.cidr_nets:
+                if ip_obj.version == net.version and ip_obj in net:
+                    return True, raw_pat
+        # 3. 倒序域名标签 Trie 后缀匹配（O(labels)，*.foo.com 严格匹配子域，不误匹配 bare foo.com，与 WinINet 一致）
+        if ip_obj is None and self.suffix_trie and "." in h:
+            labels = h.strip(".").split(".")
+            node = self.suffix_trie
+            # 至少保留 1 个子域前缀标签，因此从最右遍历到 index 1
+            for idx in range(len(labels) - 1, 0, -1):
+                lbl = labels[idx]
+                node = node.get(lbl)
+                if node is None:
+                    break
+                if "$pat" in node:
+                    return True, node["$pat"]
+        # 4. 兜底通配正则
+        for rx, raw_pat in self.globs:
+            if rx.match(h):
+                return True, raw_pat
+        return False, None
+
+
 def match_proxy_override(host: str, override_patterns: list[str]) -> tuple[bool, Optional[str]]:
-    """模拟 Windows WinINet ProxyOverride 通配符匹配规则。"""
-    h = host.lower().strip()
-    for pat in override_patterns:
-        p = pat.lower().strip()
-        if not p:
-            continue
-        if p == "<local>":
-            if "." not in h:
-                return True, pat
-            continue
-        if fnmatch.fnmatchcase(h, p):
-            return True, pat
-    return False, None
+    """模拟 Windows WinINet ProxyOverride 匹配规则（支持倒序后缀 Trie、IPv4/IPv6 CIDR、[ipv6] 与安全 <local>）。"""
+    return OverrideMatcher(override_patterns).match(host)
 
 
 def read_wininet_registry() -> dict[str, Any]:
@@ -431,23 +557,117 @@ def check_tcp_listen(host: str, port: int, timeout_sec: float = 0.6) -> bool:
         return False
 
 
+def sniff_local_proxy_protocol(host: str, port: int, timeout_sec: float = 0.08) -> Optional[str]:
+    """轻量非破坏性主动协议握手嗅探（借鉴 Proxy-Checker / RFC 1928），区分 mixed / http / socks5 / non_proxy。
+
+    返回:
+    - "mixed": 同时响应 SOCKS5 握手与 HTTP CONNECT 代理协议
+    - "http": 仅响应 HTTP 代理协议
+    - "socks5": 仅响应 SOCKS5 协议
+    - "non_proxy": TCP 连通但实为普通 Web/数据库等非代理服务
+    - None: TCP 不可达或握手超时未回包
+    """
+    is_socks5 = False
+    is_http = False
+    connected_any = False
+
+    # 1. SOCKS5 握手探测 (RFC 1928: VER=5, NMETHODS=1, METHOD=NO_AUTH)
+    try:
+        with socket.create_connection((host, port), timeout=timeout_sec) as s:
+            connected_any = True
+            s.settimeout(timeout_sec)
+            s.sendall(b"\x05\x01\x00")
+            rep = s.recv(16)
+            if len(rep) >= 2 and rep[0] == 0x05 and rep[1] in (0x00, 0x02, 0xFF):
+                is_socks5 = True
+    except OSError:
+        pass
+
+    # 2. HTTP 代理探测（向 127.0.0.1:0 发 CONNECT 不会连出任何外网，合法 HTTP 代理会返回 400/403/407/502/503，普通 Web 服务端返回 501/405 HTML）
+    try:
+        with socket.create_connection((host, port), timeout=timeout_sec) as s:
+            connected_any = True
+            s.settimeout(timeout_sec)
+            s.sendall(b"CONNECT 127.0.0.1:0 HTTP/1.1\r\nHost: 127.0.0.1:0\r\nConnection: close\r\n\r\n")
+            rep = s.recv(512)
+            if rep.startswith(b"HTTP/1.") or rep.startswith(b"HTTP/2"):
+                head_txt = rep.decode("latin-1", errors="ignore")
+                first_line = head_txt.splitlines()[0] if head_txt else ""
+                m_code = re.search(r"\s(\d{3})\b", first_line)
+                code = int(m_code.group(1)) if m_code else 0
+                low_head = head_txt.lower()
+                has_proxy_hdr = ("proxy-authenticate:" in low_head) or ("proxy-agent:" in low_head)
+                is_html_origin = ("<html" in low_head or "<!doctype html" in low_head) and not has_proxy_hdr
+                if has_proxy_hdr or code in (200, 400, 403, 407, 502, 503):
+                    if not (code == 400 and is_html_origin):
+                        is_http = True
+    except OSError:
+        pass
+
+    if is_socks5 and is_http:
+        return "mixed"
+    if is_socks5:
+        return "socks5"
+    if is_http:
+        return "http"
+    return "non_proxy" if connected_any else None
+
+
 def discover_local_proxy_ports(
     tcp_checker: Callable[[str, int], bool] = check_tcp_listen,
     exclude_port: Optional[int] = None,
 ) -> list[dict[str, Any]]:
-    """毫秒级只读发现本机 127.0.0.1 正在监听的常见代理端口（优先 GetExtendedTcpTable <1ms）。"""
+    """毫秒级只读发现本机 127.0.0.1 存活代理端口（单次 GetExtendedTcpTable 取 PID + 主动协议握手嗅探防误报）。"""
     candidates = [(p, hint) for p, hint in COMMON_LOCAL_PROXY_PORTS if p != exclude_port]
     if not candidates:
         return []
 
     if tcp_checker is check_tcp_listen:
-        listening = win32_net.get_listening_tcp_ports()
-        if listening is not None:
-            found_fast: list[dict[str, Any]] = []
-            for port_num, hint in candidates:
-                if port_num in listening and check_tcp_listen("127.0.0.1", port_num, timeout_sec=0.12):
+        port_pids = win32_net.get_listening_tcp_ports_with_pid()
+        if port_pids is not None:
+            active_cands = [(p, hint, port_pids[p]) for p, hint in candidates if p in port_pids]
+            if not active_cands:
+                return []
+            raw_procs = win32_net.get_process_table() or []
+            proc_table = {int(pid): str(name) for pid, name in raw_procs}
+            known_proc_low = {p.lower() for p in COMMON_PROXY_PROCESSES}
+
+            def _sniff_one(item: tuple[int, str, int]) -> Optional[dict[str, Any]]:
+                port_num, hint, pid = item
+                proc_name = proc_table.get(pid, "")
+                sniffed = sniff_local_proxy_protocol("127.0.0.1", port_num, timeout_sec=0.07)
+                if sniffed == "non_proxy" and proc_name.lower() not in known_proc_low:
+                    return None
+                if sniffed is None:
+                    if proc_name.lower() not in known_proc_low:
+                        return None
                     proto = "socks5" if port_num in SOCKS_ONLY_PROXY_PORTS else "http"
-                    found_fast.append({"port": port_num, "hint": hint, "protocol": proto, "address": f"127.0.0.1:{port_num}"})
+                    mixed = False
+                elif sniffed == "mixed":
+                    proto = "http"
+                    mixed = True
+                elif sniffed == "socks5":
+                    proto = "socks5"
+                    mixed = False
+                else:
+                    proto = "http"
+                    mixed = False
+                return {
+                    "port": port_num,
+                    "hint": f"{proc_name} ({hint})" if proc_name else hint,
+                    "protocol": proto,
+                    "sniffed_protocol": sniffed or proto,
+                    "mixed": mixed,
+                    "process": proc_name,
+                    "pid": pid,
+                    "address": f"127.0.0.1:{port_num}",
+                }
+
+            found_fast: list[dict[str, Any]] = []
+            with ThreadPoolExecutor(max_workers=min(6, len(active_cands))) as pool:
+                for res in pool.map(_sniff_one, active_cands):
+                    if res is not None:
+                        found_fast.append(res)
             return found_fast
 
     def _probe(item: tuple[int, str]) -> Optional[dict[str, Any]]:
@@ -967,25 +1187,37 @@ def inspect_ca_env_conflicts(
 
 
 def _extract_loopback_controller_targets(configs: Optional[list[dict[str, Any]]] = None) -> list[tuple[str, str]]:
-    """从已知本地客户端配置提取回环 external-controller 地址与本地内存 secret（绝不外传或回显）。"""
+    """从已知本地客户端配置及同级内核配置提取回环 external-controller 地址与本地内存 secret（绝不外传或回显）。"""
     targets: list[tuple[str, str]] = []
+    seen_paths: set[str] = set()
     raw_items = configs if configs is not None else detect_known_client_configs()
     for item in raw_items:
         p = item.get("path")
         if not isinstance(p, Path) or not p.exists():
             continue
         kind = item.get("kind", "")
-        if kind in ("clash_verge_yaml", "mihomo_party_yaml"):
-            try:
-                txt = p.read_text(encoding="utf-8", errors="replace")
-                parsed: Any = yaml.safe_load(txt) if yaml else None
-                if isinstance(parsed, dict):
-                    ec = str(parsed.get("external-controller") or "").strip()
-                    sec = str(parsed.get("secret") or "").strip()
-                    if ec:
-                        targets.append((ec, sec))
-            except Exception:
-                pass
+        if kind in ("clash_verge_yaml", "mihomo_party_yaml", "clash_core_yaml", "clash_nyanpasu_yaml"):
+            cand_files = [p]
+            # Clash Verge Rev / Clash Party 的 external-controller 与 secret 往往位于同级 clash-verge.yaml / mihomo.yaml
+            for sibling in ("clash-verge.yaml", "mihomo.yaml", "config.yaml"):
+                sp = p.parent / sibling
+                if sp.exists():
+                    cand_files.append(sp)
+            for cf in cand_files:
+                key = str(cf).lower()
+                if key in seen_paths:
+                    continue
+                seen_paths.add(key)
+                try:
+                    txt = cf.read_text(encoding="utf-8", errors="replace")
+                    parsed: Any = yaml.safe_load(txt) if yaml else None
+                    if isinstance(parsed, dict):
+                        ec = str(parsed.get("external-controller") or "").strip()
+                        sec = str(parsed.get("secret") or "").strip()
+                        if ec:
+                            targets.append((ec, sec))
+                except Exception:
+                    pass
     return targets
 
 
@@ -1012,10 +1244,11 @@ def inspect_mihomo_runtime(
     configs: Optional[list[dict[str, Any]]] = None,
     active_clients: Optional[list[str]] = None,
     http_get: Optional[Callable[[str, dict[str, str]], tuple[int, dict[str, Any]]]] = None,
+    allow_named_pipe: Optional[bool] = None,
 ) -> dict[str, Any]:
     """第 4c 层：只读查询本机 Clash/Mihomo 内核实时内存模式（优先 Win32 命名管道 IPC，其次严格回环 HTTP，secret 绝不外泄）。"""
-    # 无自定义 http_get 注入时，先尝试免配置 Win32 命名管道（Clash Verge Rev / Clash Party 默认 IPC 通道）
-    if http_get is None and configs is None:
+    use_pipe = (http_get is None and configs is None) if allow_named_pipe is None else bool(allow_named_pipe and http_get is None)
+    if use_pipe:
         try:
             from kernel_bridge import list_active_mihomo_pipes, named_pipe_http_request
 
@@ -1837,13 +2070,76 @@ def compare_dns_with_doh(local_dns: dict[str, Any], doh_dns: dict[str, Any]) -> 
     return {"checked": True, "mismatch": mismatch, "doh_ips": sorted(doh_v4)}
 
 
+def detect_captive_portal(timeout_sec: float = 1.6) -> dict[str, Any]:
+    """借鉴 Tailscale netcheck 的轻量直连认证门户检测（识别校园网/酒店 Wi-Fi 强制登录重定向或劫持页）。"""
+    if httpx is None:
+        return {"checked": False, "detected": False}
+    canary_url = "http://www.msftconnecttest.com/connecttest.txt"
+    try:
+        with httpx.Client(trust_env=False, follow_redirects=False, timeout=timeout_sec) as c:
+            resp = c.get(canary_url, headers={"User-Agent": "Microsoft NCSI"})
+            code = int(resp.status_code)
+            if code == 200:
+                body = (resp.text or "")[:1024]
+                if "Microsoft Connect Test" in body:
+                    return {"checked": True, "detected": False, "status_code": 200}
+                low = body.lower()
+                if any(tok in low for tok in ("<html", "<script", "window.location", "portal", "login", "auth")):
+                    return {
+                        "checked": True,
+                        "detected": True,
+                        "status_code": 200,
+                        "portal_host": "",
+                        "reason": "直连连通性测试被替换为网页认证/登录页面",
+                    }
+                return {"checked": True, "detected": False, "status_code": 200}
+            if code in (301, 302, 303, 307, 308):
+                loc = str(resp.headers.get("location") or "").strip()
+                loc_host = ""
+                try:
+                    loc_host = (urlparse(loc).hostname or "").strip()
+                except ValueError:
+                    loc_host = ""
+                if loc_host and loc_host.lower() not in ("www.msftconnecttest.com", "msftconnecttest.com"):
+                    return {
+                        "checked": True,
+                        "detected": True,
+                        "status_code": code,
+                        "portal_host": loc_host,
+                        "reason": f"直连请求被强制 30x 重定向至认证门户 ({loc_host})",
+                    }
+            return {"checked": True, "detected": False, "status_code": code}
+    except Exception:
+        return {"checked": False, "detected": False}
+
+
+def _is_deterministic_probe_error(sample: dict[str, Any]) -> bool:
+    """判断探测失败是否属于确定性错误（无需在多轮采集中白白重复等待超时）。"""
+    if sample.get("ok"):
+        return False
+    if sample.get("status_code") == 407:
+        return True
+    err = str(sample.get("error") or "")
+    return any(
+        tok in err
+        for tok in (
+            "代理端口拒绝连接",
+            "目标拒绝连接",
+            "代理需账号密码认证",
+            "DNS 解析失败",
+            "socksio",
+        )
+    )
+
+
 def summarize_probe_samples(samples: list[dict[str, Any]]) -> dict[str, Any]:
-    """汇总多次或单次探测结果，识别稳定可达、偶发抖动(flaky)、高延迟拥堵(congested)与确认中断(down)。"""
+    """汇总多次或单次探测结果，计算 RFC 3550 连续差均值抖动、P95、丢包率与稳定性分级。"""
     attempts = len(samples)
     ok_samples = [s for s in samples if s.get("ok")]
     ok_count = len(ok_samples)
     fail_samples = [s for s in samples if not s.get("ok")]
-    latencies = sorted(float(s["latency_ms"]) for s in ok_samples if s.get("latency_ms") is not None)
+    raw_latencies = [float(s["latency_ms"]) for s in ok_samples if s.get("latency_ms") is not None]
+    latencies = sorted(raw_latencies)
     loss_pct = round((attempts - ok_count) / max(1, attempts) * 100.0, 1)
     first = samples[0] if samples else {"ok": False, "latency_ms": None, "error": "未知"}
     last_error = (fail_samples[-1].get("error") if fail_samples else None) or first.get("error")
@@ -1881,7 +2177,12 @@ def summarize_probe_samples(samples: list[dict[str, Any]]) -> dict[str, Any]:
         }
 
     avg_ms = round(sum(latencies) / len(latencies), 1)
-    jitter_ms = round(latencies[-1] - latencies[0], 1) if len(latencies) > 1 else 0.0
+    # RFC 3550 风格相邻样本绝对差均值（2 样本时等价 |r1-r0|，3+ 样本时真实反映连续抖动而非极差）
+    if len(raw_latencies) > 1:
+        diffs = [abs(raw_latencies[i] - raw_latencies[i - 1]) for i in range(1, len(raw_latencies))]
+        jitter_ms = round(sum(diffs) / len(diffs), 1)
+    else:
+        jitter_ms = 0.0
     p95_idx = min(len(latencies) - 1, max(0, math.ceil(len(latencies) * 0.95) - 1))
     p95_ms = round(latencies[p95_idx], 1)
 
@@ -1917,12 +2218,15 @@ def benchmark_endpoint(
     rounds: int = 3,
     cancel_event: Optional[threading.Event] = None,
 ) -> dict[str, Any]:
-    """执行多轮采样，计算平均耗时、抖动（Max-Min）、P95 与丢包率。"""
+    """执行多轮采样（遇确定性拒绝/407/DNS失败立即快败止损），计算平均耗时、RFC 3550 抖动、P95 与丢包率。"""
     samples: list[dict[str, Any]] = []
     for _ in range(max(1, rounds)):
         if cancel_event is not None and cancel_event.is_set():
             break
-        samples.append(prober(url, proxy_url))
+        s = prober(url, proxy_url)
+        samples.append(s)
+        if _is_deterministic_probe_error(s):
+            break
     return summarize_probe_samples(samples)
 
 
@@ -1933,16 +2237,18 @@ def probe_endpoint_with_confirm(
     deep: bool = False,
     allow_confirm: bool = True,
     cancel_event: Optional[threading.Event] = None,
+    retry_prober: Optional[Callable[[str, Optional[str]], dict[str, Any]]] = None,
 ) -> dict[str, Any]:
-    """普通模式下对关键通道失败/高延迟自动二次复核，深度模式下仅对主通道做 3 轮采样防死通道拖垮总耗时。"""
+    """普通模式下对关键通道失败/高延迟自动以独立冷连接复核，确定性错误立即快败。"""
     if deep:
         rounds = 3 if allow_confirm else 1
         return benchmark_endpoint(url, proxy_url, prober, rounds=rounds, cancel_event=cancel_event)
     if cancel_event is not None and cancel_event.is_set():
         return summarize_probe_samples([])
     first = prober(url, proxy_url)
-    # 若首次探测已因多 IP 连续超时超过 4.2s，避免重复再等一轮完整多 IP 超时
-    long_timeout = (not first.get("ok")) and first.get("error") == "超时" and float(first.get("latency_ms") or 0.0) >= 4200.0
+    if _is_deterministic_probe_error(first):
+        return summarize_probe_samples([first])
+    long_timeout = (not first.get("ok")) and first.get("error") == "超时" and float(first.get("latency_ms") or 0.0) >= 4500.0
     need_confirm = allow_confirm and (not long_timeout) and (
         (not first.get("ok")) or float(first.get("latency_ms") or 0.0) >= 2200.0
     )
@@ -1953,7 +2259,7 @@ def probe_endpoint_with_confirm(
             return summarize_probe_samples([first])
     else:
         time.sleep(0.10)
-    second = prober(url, proxy_url)
+    second = (retry_prober or prober)(url, proxy_url)
     return summarize_probe_samples([first, second])
 
 
@@ -1978,19 +2284,26 @@ def analyze_override_health(
         tl = tok.lower()
         if tl == "<local>" or tl in seen_danger or "*" not in tl:
             continue
-        if any(match_proxy_override(f, [tok])[0] for f in concrete_forbidden):
+        tok_matcher = OverrideMatcher([tok])
+        if any(tok_matcher.match(f)[0] for f in concrete_forbidden):
             seen_danger.add(tl)
             dangerous.append(tok)
 
-    # 计算通配符覆盖时排除已被判定为危险的通配符（避免 * 等宽泛规则掩盖缺失直连域名）
+    # 预编译一次安全规则 Trie（O(labels) 查找并支持通配符包含关系，如 *.qq.com 覆盖 *.weixin.qq.com）
     safe_patterns = [p for p in override_patterns if p.lower() not in seen_danger]
+    safe_matcher = OverrideMatcher(safe_patterns)
     missing: list[str] = []
     for d in required_bypass:
         dl = d.lower()
         if dl in forbidden_lower or dl in lower_set:
             continue
-        if "*" not in dl and match_proxy_override(dl, safe_patterns)[0]:
-            continue
+        if "*" not in dl:
+            if safe_matcher.match(dl)[0]:
+                continue
+        elif dl.startswith("*."):
+            bare = dl[2:]
+            if bare and safe_matcher.match(f"__sub__.{bare}")[0]:
+                continue
         missing.append(d)
     return {
         "total_rules": len(override_patterns),
@@ -2223,7 +2536,11 @@ def iter_diagnostics_events(
     else:
         if detected_raw_configs is None:
             detected_raw_configs = detect_known_client_configs(active_processes=active_clients)
-        mihomo_runtime = inspect_mihomo_runtime(configs=detected_raw_configs, active_clients=active_clients)
+        mihomo_runtime = inspect_mihomo_runtime(
+            configs=detected_raw_configs,
+            active_clients=active_clients,
+            allow_named_pipe=(not isolated_mock_mode),
+        )
     uwp_info = uwp_inspector() if uwp_inspector else (
         {"ok": True, "exempt_count": 0, "exempt_apps": []} if (isolated_mock_mode or not deep) else inspect_uwp_loopback()
     )
@@ -2495,10 +2812,17 @@ def iter_diagnostics_events(
                 force_close=force_close,
             )
 
+        override_matcher = OverrideMatcher(override_patterns)
+        captive_fut = (
+            flat_pool.submit(detect_captive_portal, 1.6)
+            if (not isolated_mock_mode and not skip_network_probe and use_pooled_http)
+            else None
+        )
+
         def _probe_item(ep: dict[str, Any]) -> Optional[dict[str, Any]]:
             if _cancelled():
                 return None
-            bypassed, matched_rule = match_proxy_override(ep["host"], override_patterns)
+            bypassed, matched_rule = override_matcher.match(ep["host"])
             pac_r = pac_eval.get(ep["host"])
             if auto_config_url and pac_r in ("direct", "proxy") and proxy_enable == 0:
                 effective_route = pac_r
@@ -2516,8 +2840,11 @@ def iter_diagnostics_events(
             px_read = 3.2 if deep else 2.6
 
             dir_prober = _make_channel_prober(direct_client, dir_read, dir_connect, need_body, deep)
+            dir_retry_prober = _make_channel_prober(direct_client, dir_read, dir_connect, need_body, True)
             px_prober = _make_channel_prober(proxy_client, px_read, px_connect, need_body, deep)
+            px_retry_prober = _make_channel_prober(proxy_client, px_read, px_connect, need_body, True)
             cx_prober = _make_channel_prober(custom_client, px_read, px_connect, need_body, deep)
+            cx_retry_prober = _make_channel_prober(custom_client, px_read, px_connect, need_body, True)
 
             dns_fut = flat_pool.submit(dns_resolver, ep["host"])
             doh_fut = flat_pool.submit(doh_resolver, ep["host"]) if deep else None
@@ -2529,6 +2856,7 @@ def iter_diagnostics_events(
                 deep,
                 is_dir_primary,
                 cancel_event,
+                dir_retry_prober,
             )
             px_fut = (
                 flat_pool.submit(
@@ -2539,6 +2867,7 @@ def iter_diagnostics_events(
                     deep,
                     expected == "proxy",
                     cancel_event,
+                    px_retry_prober,
                 )
                 if proxy_url
                 else None
@@ -2552,6 +2881,7 @@ def iter_diagnostics_events(
                     deep,
                     expected == "proxy",
                     cancel_event,
+                    cx_retry_prober,
                 )
                 if custom_proxy_url
                 else None
@@ -2576,7 +2906,7 @@ def iter_diagnostics_events(
 
             content_match_ok = None
             expect_token = ep.get("expect_json_contains")
-            primary_res = proxy_res if (effective_route == "proxy" and proxy_res and proxy_res.get("ok")) else direct_res
+            primary_res = proxy_res if effective_route == "proxy" else direct_res
             if expect_token and primary_res and primary_res.get("ok"):
                 content_match_ok = expect_token in primary_res.get("snippet", "")
 
@@ -2673,6 +3003,22 @@ def iter_diagnostics_events(
                     "detail": f"涉及: {', '.join(ipv6_dns_hosts[:3])}。这常引发 Windows 等待 IPv6 超时后才回退 IPv4 的 3~5 秒卡顿。",
                 }
             )
+
+        if captive_fut is not None and not _cancelled():
+            try:
+                captive_info = captive_fut.result(timeout=1.8)
+            except Exception:
+                captive_info = {"checked": False, "detected": False}
+            if captive_info.get("detected"):
+                network_base["captive_portal"] = captive_info
+                issues.append(
+                    {
+                        "severity": "critical",
+                        "code": "CAPTIVE_PORTAL_DETECTED",
+                        "title": "检测到校园网 / 公共 Wi-Fi 强制登录门户拦截（Captive Portal）",
+                        "detail": str(captive_info.get("reason") or "直连请求被重定向至认证页面") + "。请先在浏览器完成校园网/Wi-Fi 网页登录认证，再使用代理或访问外网。",
+                    }
+                )
 
         all_failed = bool(
             endpoint_results

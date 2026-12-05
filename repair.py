@@ -157,22 +157,20 @@ def _sync_wininet_per_connection_options() -> bool:
             auto_config_url = str(_q("AutoConfigURL", "") or "").strip()
             flat_auto_detect = _q("AutoDetect", None)
 
-        auto_detect = 0
-        if flat_auto_detect is not None:
-            auto_detect = 1 if int(flat_auto_detect or 0) != 0 else 0
-        else:
-            try:
-                with winreg.OpenKey(
-                    winreg.HKEY_CURRENT_USER,
-                    rf"{WININET_REG_PATH}\Connections",
-                    0,
-                    winreg.KEY_READ,
-                ) as ck:
-                    dcs, _ = winreg.QueryValueEx(ck, "DefaultConnectionSettings")
-                    if isinstance(dcs, (bytes, bytearray)) and len(dcs) >= 12:
-                        auto_detect = 1 if (int.from_bytes(dcs[8:12], "little") & 0x08) else 0
-            except OSError:
-                auto_detect = 0
+        # 与 net_probe.read_wininet_registry 保持同一权威优先级：Windows 10/11 以 DefaultConnectionSettings 位 0x08 为准
+        auto_detect = 1 if int(flat_auto_detect or 0) != 0 else 0
+        try:
+            with winreg.OpenKey(
+                winreg.HKEY_CURRENT_USER,
+                rf"{WININET_REG_PATH}\Connections",
+                0,
+                winreg.KEY_READ,
+            ) as ck:
+                dcs, _ = winreg.QueryValueEx(ck, "DefaultConnectionSettings")
+                if isinstance(dcs, (bytes, bytearray)) and len(dcs) >= 12:
+                    auto_detect = 1 if (int.from_bytes(dcs[8:12], "little") & 0x08) else 0
+        except OSError:
+            pass
 
         # PROXY_TYPE_DIRECT(1) | PROXY_TYPE_PROXY(2) | PROXY_TYPE_AUTO_PROXY_URL(4) | PROXY_TYPE_AUTO_DETECT(8)
         flags = 0x01
@@ -542,6 +540,18 @@ def restore_backup(
         target_cfg = Path(raw_target).resolve()
         detected = configs_provider() if configs_provider is not None else detect_known_client_configs()
         allowed_paths = {Path(str(item["path"])).resolve() for item in detected if item.get("path")}
+        # Tab 5 白名单客户端覆写脚本（netcompass-override.js）备份也纳入受控还原白名单
+        if config_kind == "override_js":
+            try:
+                from subscription_audit import _detect_clash_override_targets
+
+                ov_targets = _detect_clash_override_targets(configs_provider=lambda: detected)
+                for ot in ov_targets:
+                    sp = ot.get("script_path")
+                    if sp:
+                        allowed_paths.add(Path(str(sp)).resolve())
+            except Exception:
+                pass
         # 便携版 v2rayN 在用户关闭后无法通过运行进程反查，若同目录存在 v2rayN.exe 且目标为 guiNConfig.json 允许安全还原
         is_portable_v2rayn = (
             config_kind == "v2rayn_json"
@@ -1120,7 +1130,12 @@ def sync_proxy_override(
     procs = process_checker(COMMON_PROXY_PROCESSES)
     active_clients = [k for k, v in procs.items() if v]
 
-    msg = f"已按 [{label}] 更新 ProxyOverride（新增 {len(added)} 项，移除误伤项 {len(removed)} 项）。"
+    msg_parts: list[str] = []
+    if added:
+        msg_parts.append(f"新增 {len(added)} 项直连")
+    if removed:
+        msg_parts.append(f"移除误伤项 {len(removed)} 项（{', '.join(removed[:3])}{' 等' if len(removed) > 3 else ''}）")
+    msg = f"已按 [{label}] 更新 ProxyOverride（{'，'.join(msg_parts) or '已整理'}）。"
     if not persisted:
         msg += " 注意：写入后立即被系统或代理客户端还原，请配合下方 YAML 规则在客户端内同步修改。"
     elif active_clients:
@@ -2559,11 +2574,16 @@ def preview_repair_diff(
             forb = comb["forbidden_bypass_patterns"]
         old_ovr = str(current.get("proxy_override", ""))
         _, added, removed = merge_proxy_override(old_ovr, req, forb)
+        after_parts: list[str] = []
+        if added:
+            after_parts.append(f"新增 {len(added)} 条直连")
+        if removed:
+            after_parts.append(f"移除 {len(removed)} 条误伤")
         diffs.append({
             "action": "sync_override",
             "target": r"HKCU\Software\...\Internet Settings\ProxyOverride",
             "before": f"共 {len(split_proxy_override(old_ovr))} 条规则" + (f"（含误伤 {len(removed)} 条）" if removed else ""),
-            "after": f"新增 {len(added)} 条直连 · 移除 {len(removed)} 条误伤",
+            "after": " · ".join(after_parts) if after_parts else "无需变更",
             "added": added[:12],
             "removed": removed[:12],
             "will_change": bool(added or removed),

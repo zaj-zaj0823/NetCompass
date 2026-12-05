@@ -23,6 +23,23 @@ def _configure_win32_apis(user32: Any, kernel32: Any, shell32: Any = None) -> No
     kernel32.GetCurrentThreadId.restype = wintypes.DWORD
     kernel32.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
     kernel32.GetModuleHandleW.restype = wintypes.HMODULE
+    kernel32.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
+    kernel32.GlobalAlloc.restype = wintypes.HGLOBAL
+    kernel32.GlobalLock.argtypes = [wintypes.HGLOBAL]
+    kernel32.GlobalLock.restype = wintypes.LPVOID
+    kernel32.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
+    kernel32.GlobalUnlock.restype = wintypes.BOOL
+    kernel32.GlobalFree.argtypes = [wintypes.HGLOBAL]
+    kernel32.GlobalFree.restype = wintypes.HGLOBAL
+
+    user32.OpenClipboard.argtypes = [wintypes.HWND]
+    user32.OpenClipboard.restype = wintypes.BOOL
+    user32.EmptyClipboard.argtypes = []
+    user32.EmptyClipboard.restype = wintypes.BOOL
+    user32.SetClipboardData.argtypes = [wintypes.UINT, wintypes.HANDLE]
+    user32.SetClipboardData.restype = wintypes.HANDLE
+    user32.CloseClipboard.argtypes = []
+    user32.CloseClipboard.restype = wintypes.BOOL
 
     user32.GetThreadDesktop.argtypes = [wintypes.DWORD]
     user32.GetThreadDesktop.restype = wintypes.HANDLE
@@ -140,6 +157,48 @@ def stop_active_tray() -> None:
             fn()
         except Exception:
             pass
+
+
+def copy_text_to_clipboard(text: str) -> bool:
+    """使用纯 Win32 API 将 UTF-16 文本写入 Windows 剪贴板（零子进程依赖，兼容 --noconsole EXE）。"""
+    if sys.platform != "win32":
+        return False
+    raw = (str(text or "") + "\0").encode("utf-16-le")
+    GMEM_MOVEABLE = 0x0002
+    CF_UNICODETEXT = 13
+    try:
+        user32, kernel32, _ = _get_win32_dlls()
+        hmem = kernel32.GlobalAlloc(GMEM_MOVEABLE, len(raw))
+        if not hmem:
+            return False
+        ptr = kernel32.GlobalLock(hmem)
+        if not ptr:
+            kernel32.GlobalFree(hmem)
+            return False
+        try:
+            ctypes.memmove(ptr, raw, len(raw))
+        finally:
+            kernel32.GlobalUnlock(hmem)
+
+        opened = False
+        for _ in range(5):
+            if user32.OpenClipboard(None):
+                opened = True
+                break
+            time.sleep(0.02)
+        if not opened:
+            kernel32.GlobalFree(hmem)
+            return False
+        try:
+            user32.EmptyClipboard()
+            if not user32.SetClipboardData(CF_UNICODETEXT, hmem):
+                kernel32.GlobalFree(hmem)
+                return False
+            return True
+        finally:
+            user32.CloseClipboard()
+    except Exception:
+        return False
 
 
 def is_interactive_desktop() -> bool:
@@ -313,6 +372,9 @@ def start_tray_async(
     sentinel: Optional[OrphanProxySentinel] = None,
     on_shortcut: Optional[Callable[[], None]] = None,
     on_clean_orphan: Optional[Callable[[], str]] = None,
+    on_quick_scan: Optional[Callable[[], str]] = None,
+    on_flush_dns: Optional[Callable[[], str]] = None,
+    on_copy_embed: Optional[Callable[[], str]] = None,
     tooltip: str = "NetCompass · 网罗盘",
 ) -> tuple[bool, Callable[[str, str], None]]:
     """启动系统托盘图标并返回 (是否成功, 气泡提醒函数)。"""
@@ -345,7 +407,9 @@ def start_tray_async(
         NIF_ICON = 0x00000002
         NIF_TIP = 0x00000004
         NIF_INFO = 0x00000010
+        NIIF_INFO = 0x00000001
         NIIF_WARNING = 0x00000002
+        MF_SEPARATOR = 0x0800
         TPM_LEFTALIGN = 0x0000
         TPM_BOTTOMALIGN = 0x0020
         IDI_APPLICATION = 32512
@@ -355,6 +419,11 @@ def start_tray_async(
         ID_SENTINEL = 1003
         ID_SHORTCUT = 1004
         ID_CLEAN_ORPHAN = 1005
+        ID_QUICK_SCAN = 1006
+        ID_FLUSH_DNS = 1007
+        ID_COPY_EMBED = 1008
+        quick_scan_lock = threading.Lock()
+        quick_scan_busy = {"running": False}
 
         WNDPROC = ctypes.WINFUNCTYPE(
             ctypes.c_ssize_t, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM
@@ -407,13 +476,25 @@ def start_tray_async(
                     menu = user32.CreatePopupMenu()
                     if menu:
                         user32.AppendMenuW(menu, 0, ID_OPEN, "打开 NetCompass · 网罗盘")
+                        if on_quick_scan is not None:
+                            scan_lbl = "后台快速体检中..." if quick_scan_busy["running"] else "⚡ 后台快速体检（播报健康分）"
+                            user32.AppendMenuW(menu, 0, ID_QUICK_SCAN, scan_lbl)
+                        if on_clean_orphan is not None or on_flush_dns is not None:
+                            user32.AppendMenuW(menu, MF_SEPARATOR, 0, None)
                         if on_clean_orphan is not None:
                             user32.AppendMenuW(menu, 0, ID_CLEAN_ORPHAN, "一键安全清理孤儿代理")
+                        if on_flush_dns is not None:
+                            user32.AppendMenuW(menu, 0, ID_FLUSH_DNS, "🧹 一键刷新 DNS 缓存（免管理员）")
+                        if on_copy_embed is not None:
+                            user32.AppendMenuW(menu, 0, ID_COPY_EMBED, "🌐 复制 /embed 客户端内嵌地址")
+                        if sentinel is not None or on_shortcut is not None:
+                            user32.AppendMenuW(menu, MF_SEPARATOR, 0, None)
                         if sentinel is not None:
                             s_txt = "关闭孤儿代理哨兵" if sentinel.status()["enabled"] else "开启孤儿代理哨兵 (30s)"
                             user32.AppendMenuW(menu, 0, ID_SENTINEL, s_txt)
                         if on_shortcut is not None:
                             user32.AppendMenuW(menu, 0, ID_SHORTCUT, "创建桌面快捷方式")
+                        user32.AppendMenuW(menu, MF_SEPARATOR, 0, None)
                         user32.AppendMenuW(menu, 0, ID_EXIT, "退出服务")
                         user32.SetForegroundWindow(hwnd)
                         user32.TrackPopupMenu(menu, TPM_LEFTALIGN | TPM_BOTTOMALIGN, pt.x, pt.y, 0, hwnd, None)
@@ -424,6 +505,40 @@ def start_tray_async(
                 cmd = wparam & 0xFFFF
                 if cmd == ID_OPEN:
                     threading.Thread(target=on_open, daemon=True).start()
+                    return 0
+                if cmd == ID_QUICK_SCAN and on_quick_scan is not None:
+                    def _do_quick_scan() -> None:
+                        with quick_scan_lock:
+                            if quick_scan_busy["running"]:
+                                return
+                            quick_scan_busy["running"] = True
+                        try:
+                            msg_txt = on_quick_scan()
+                            balloon_ref["fn"]("NetCompass 快速体检结果", str(msg_txt or "体检完成"))
+                        except Exception as exc:
+                            balloon_ref["fn"]("NetCompass 体检失败", str(exc)[:200])
+                        finally:
+                            with quick_scan_lock:
+                                quick_scan_busy["running"] = False
+                    threading.Thread(target=_do_quick_scan, daemon=True).start()
+                    return 0
+                if cmd == ID_FLUSH_DNS and on_flush_dns is not None:
+                    def _do_flush() -> None:
+                        try:
+                            msg_txt = on_flush_dns()
+                            balloon_ref["fn"]("NetCompass DNS 刷新", str(msg_txt or "已刷新本机 DNS 缓存"))
+                        except Exception as exc:
+                            balloon_ref["fn"]("NetCompass DNS 刷新失败", str(exc)[:200])
+                    threading.Thread(target=_do_flush, daemon=True).start()
+                    return 0
+                if cmd == ID_COPY_EMBED and on_copy_embed is not None:
+                    def _do_copy() -> None:
+                        try:
+                            msg_txt = on_copy_embed()
+                            balloon_ref["fn"]("NetCompass 客户端内嵌地址", str(msg_txt or "已复制到剪贴板"))
+                        except Exception as exc:
+                            balloon_ref["fn"]("NetCompass 复制失败", str(exc)[:200])
+                    threading.Thread(target=_do_copy, daemon=True).start()
                     return 0
                 if cmd == ID_CLEAN_ORPHAN and on_clean_orphan is not None:
                     def _do_clean() -> None:
@@ -522,7 +637,8 @@ def start_tray_async(
                 info.uFlags = NIF_INFO
                 info.szInfoTitle = title[:63]
                 info.szInfo = message[:255]
-                info.dwInfoFlags = NIIF_WARNING
+                is_warn = any(k in title for k in ("预警", "失败", "异常", "警告"))
+                info.dwInfoFlags = NIIF_WARNING if is_warn else NIIF_INFO
                 shell32.Shell_NotifyIconW(NIM_MODIFY, ctypes.byref(info))
 
         def _stop_this_tray() -> None:

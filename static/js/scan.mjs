@@ -160,10 +160,15 @@ export function plainIssueCopy(issue) {
       action: "去第 3 页一键清理残留环境变量",
       tab: "repair",
     },
+    CAPTIVE_PORTAL_DETECTED: {
+      title: "当前处于未登录的校园网 / 公共 Wi-Fi 认证门户拦截状态",
+      action: "请先在浏览器完成网页认证登录",
+      tab: "ai",
+    },
     DEAD_DEV_TOOL_PROXY: {
       title: "Git / npm 自己的全局配置里还留着死代理端口",
-      action: "查看 Git/npm 清理指令",
-      tab: "ai",
+      action: "去第 3 页一键清理 Git/npm 死代理",
+      tab: "repair",
     },
     WATT_TOOLKIT_CONFLICT: {
       title: "Watt Toolkit (Steam++) 与其它代理软件同时运行，443 端口容易打架",
@@ -177,13 +182,13 @@ export function plainIssueCopy(issue) {
     },
     CLIENT_RUNTIME_MODE_MISMATCH: {
       title: "代理软件内存运行模式与预期不符（例如切在了全局/直连而非 Rule 模式）",
-      action: "问 AI 或回客户端切回规则分流",
-      tab: "ai",
+      action: "去第 5 页一键切回 Rule 模式",
+      tab: "kernel",
     },
     CA_ENV_CONFLICT: {
       title: "命令行 TLS/CA 证书环境变量指向失效路径（Git/pip/Node 易报 SSL 错）",
-      action: "查看证书环境处理建议",
-      tab: "ai",
+      action: "去第 3 页一键清理失效证书变量",
+      tab: "repair",
     },
     MISSING_BYPASS: {
       title: "部分国内网站/游戏接口目前“绕远路”走了代理",
@@ -232,8 +237,8 @@ export function plainIssueCopy(issue) {
     },
     PROXY_NODE_UNREACHABLE: {
       title: "代理软件本地端口存活，但当前选中的海外节点连不上目标网站",
-      action: "问 AI 或在代理软件切节点",
-      tab: "ai",
+      action: "去第 5 页并发测速并一键切节点",
+      tab: "kernel",
     },
     ENDPOINT_UNSTABLE: {
       title: "部分目标网站当前线路波动、偶发丢包或高延迟拥堵",
@@ -529,6 +534,10 @@ export function buildEndpointRowHtml(ep, customProxy) {
     }
   }
 
+  const xrayBtn = ep.host
+    ? `<button type="button" class="ep-mini-btn secondary" data-act="inspect-rule-hit" data-arg="${escapeHtml(ep.host)}" title="跳到「5. 内核与客户端联动」透视 ${escapeHtml(ep.host)} 命中了订阅里哪条规则与出口节点">🔍 查规则命中</button>`
+    : "";
+
   const dnsTxt = ep.dns && ep.dns.ok ? `${ep.dns.ips[0] || "OK"}${ep.dns.fake_ip ? " (Fake-IP)" : ""}` : "DNS失败";
   const dohTxt = ep.dns && ep.dns.doh && ep.dns.doh.checked
     ? (ep.dns.doh.mismatch ? ` · DoH对照差异(${ep.dns.doh.doh_ips[0] || ""})` : " · DoH一致")
@@ -546,7 +555,7 @@ export function buildEndpointRowHtml(ep, customProxy) {
     <td class="muted">
       <div class="ep-route-cell">
         <span>${escapeHtml(plainRouteText(ep.effective_route))}</span>
-        ${routeSwitchBtn}
+        <div style="display:flex; flex-wrap:wrap; gap:5px; align-items:center;">${routeSwitchBtn}${xrayBtn}</div>
       </div>
     </td>
     <td class="tech-only muted">
@@ -830,7 +839,9 @@ export function renderIssueItemHtml(i, idx, pacPrev) {
   const copy = plainIssueCopy(i);
   const btnHtml = copy.tab === "ai"
     ? `<button type="button" class="small secondary" data-act="open-ai-issue" data-arg="${idx}">${escapeHtml(copy.action)}</button>`
-    : `<button type="button" class="small secondary" data-act="go-repair" data-arg="${escapeHtml(i.code || "")}">${escapeHtml(copy.action)}</button>`;
+    : (copy.tab === "kernel"
+      ? `<button type="button" class="small secondary" data-act="switch-tab" data-arg="kernel">${escapeHtml(copy.action)}</button>`
+      : `<button type="button" class="small secondary" data-act="go-repair" data-arg="${escapeHtml(i.code || "")}">${escapeHtml(copy.action)}</button>`);
   const pacHtml = (i.code === "PAC_CONFIGURED" && pacPrev.length)
     ? `<div class="code-box" style="margin-top:6px; max-height:95px; font-size:11px;">PAC 脚本内容预览：\n${escapeHtml(pacPrev.join("\n"))}</div>`
     : "";
@@ -892,8 +903,11 @@ export async function renderCompletedDiagnostics(d, streamed = false) {
   }
 
   const navBadge = document.getElementById("navBadge");
+  const embedNavBadge = document.getElementById("embedNavBadge");
   const bCls = d.overall_status === "healthy" ? "b-ok" : (d.overall_status === "warning" ? "b-warn" : "b-bad");
-  navBadge.innerHTML = d.issues.length ? `<span class="badge ${bCls}">${d.issues.length}</span>` : "";
+  const badgeHtml = d.issues.length ? `<span class="badge ${bCls}">${d.issues.length}</span>` : "";
+  if (navBadge) navBadge.innerHTML = badgeHtml;
+  if (embedNavBadge) embedNavBadge.innerHTML = badgeHtml;
 
   renderKpiWininet(d.wininet, d.layers && d.layers.winhttp);
   renderKpiEnv(d.layers && d.layers.env_proxies, d.layers && d.layers.dev_tool_proxies, d.layers && d.layers.ca_env);

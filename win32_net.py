@@ -314,13 +314,13 @@ def _query_tcp_table(af: int, table_class: int) -> Optional[bytes]:
     return None
 
 
-def get_listening_tcp_ports() -> Optional[set[int]]:
-    """通过 GetExtendedTcpTable 毫秒级读取本机所有回环/通配 TCP 监听端口（AF_INET + AF_INET6）。"""
+def get_listening_tcp_ports_with_pid() -> Optional[dict[int, int]]:
+    """通过单次 GetExtendedTcpTable 毫秒级读取本机回环/通配 TCP 监听端口及所属 PID（AF_INET + AF_INET6）。"""
     if not _ensure_dlls():
         return None
     TCP_TABLE_OWNER_PID_LISTENER = 3
     MIB_TCP_STATE_LISTEN = 2
-    ports: set[int] = set()
+    port_pids: dict[int, int] = {}
     any_ok = False
 
     raw4 = _query_tcp_table(socket.AF_INET, TCP_TABLE_OWNER_PID_LISTENER)
@@ -338,8 +338,8 @@ def get_listening_tcp_ports() -> Optional[set[int]]:
                 # 0.0.0.0 (0) 或 127.x.x.x (低字节 127)
                 if row.dwLocalAddr == 0 or (row.dwLocalAddr & 0xFF) == 127:
                     p = _ntohs_port(row.dwLocalPort)
-                    if p > 0:
-                        ports.add(p)
+                    if p > 0 and p not in port_pids:
+                        port_pids[p] = int(row.dwOwningPid)
 
     raw6 = _query_tcp_table(socket.AF_INET6, TCP_TABLE_OWNER_PID_LISTENER)
     if raw6 is not None and len(raw6) >= 4:
@@ -358,10 +358,16 @@ def get_listening_tcp_ports() -> Optional[set[int]]:
                 addr_b = bytes(row.ucLocalAddr)
                 if addr_b in (zero16, loop16):
                     p = _ntohs_port(row.dwLocalPort)
-                    if p > 0:
-                        ports.add(p)
+                    if p > 0 and p not in port_pids:
+                        port_pids[p] = int(row.dwOwningPid)
 
-    return ports if any_ok else None
+    return port_pids if any_ok else None
+
+
+def get_listening_tcp_ports() -> Optional[set[int]]:
+    """通过 GetExtendedTcpTable 毫秒级读取本机所有回环/通配 TCP 监听端口（AF_INET + AF_INET6）。"""
+    port_pids = get_listening_tcp_ports_with_pid()
+    return set(port_pids.keys()) if port_pids is not None else None
 
 
 def get_tcp_connections_for_pids(pids: set[int]) -> Optional[list[dict[str, Any]]]:

@@ -320,8 +320,11 @@ export async function openSwitchProxyPortModal() {
   const aliveHtml = alivePorts.length
     ? alivePorts.map(p => {
         const isCur = Boolean(w.proxy_enable && w.port_alive && Number(w.proxy_port) === Number(p.port));
-        const protoTag = p.protocol === "socks5" ? "SOCKS5" : "HTTP/Mixed";
-        return `<button type="button" class="port-chip-btn${isCur ? " is-active" : ""}" data-modal-port="${p.port}" data-modal-proto="${escapeHtml(p.protocol || "auto")}">● ${p.port} · ${escapeHtml(p.hint || "存活端口")} (${protoTag})${isCur ? " [当前]" : ""}</button>`;
+        const protoTag = p.mixed || p.sniffed_protocol === "mixed"
+          ? "Mixed"
+          : (p.protocol === "socks5" ? "SOCKS5" : "HTTP");
+        const cleanHint = String(p.hint || "存活端口").replace(/\s*\((?:HTTP\/Mixed|HTTP|SOCKS5)\)\s*/gi, " ").replace(/\s+\)/g, ")").trim();
+        return `<button type="button" class="port-chip-btn${isCur ? " is-active" : ""}" data-modal-port="${p.port}" data-modal-proto="${escapeHtml(p.protocol || "auto")}">● ${p.port} · ${escapeHtml(cleanHint)} (${protoTag})${isCur ? " [当前]" : ""}</button>`;
       }).join("")
     : `<div class="muted">暂未发现常见默认端口监听（请先启动代理软件，或在下方输入你的自定义端口并探测）。</div>`;
 
@@ -792,7 +795,7 @@ export const CLIENT_PATCH_GUIDES = {
     name: "FlClash / CuteCloud",
     defaultFmt: "bypass",
     menuPath: "方案 A（改直连白名单，最简单）：设置 (Settings) → 网络 (Network) → 绕过域名 (Bypass Domain)  ｜  方案 B（改内核分流）：配置 (Profiles) → 覆写 / 脚本 (Override / Script)",
-    steps: "如果只是解决国内网站/游戏测区绕远路，直接选「纯域名列表 (专贴 Bypass 框)」贴入绕过域名后，把系统代理关掉再重开一次即可；若需同时控制海外走代理，请切到「Clash JS 覆写脚本」或「prepend-rules」贴进配置覆写。",
+    steps: "如果只是解决国内网站/国服游戏绕远路，直接选「纯域名列表 (专贴 Bypass 框)」贴入绕过域名后，把系统代理关掉再重开一次即可；若需同时控制海外走代理，请切到「Clash JS 覆写脚本」或「prepend-rules」贴进配置覆写。",
     warn: "⚠️ 避坑：千万不要把带 `rules:` / `DOMAIN,` 的 YAML 贴进「绕过域名 (Bypass Domain)」输入框里！Bypass 框只能填纯域名列表。",
     openKeywords: ["cutecloud", "flclash"],
   },
@@ -1027,7 +1030,7 @@ export async function syncClientBypassNow(clientName) {
       while (Date.now() < deadline) {
         try {
           const pp = await api("/api/proxy-ports");
-          if ((pp && pp.port_alive) || (pp && Array.isArray(pp.discovered_ports) && pp.discovered_ports.length > 0)) {
+          if ((pp && pp.wininet && pp.wininet.port_alive) || (pp && Array.isArray(pp.alive_ports) && pp.alive_ports.length > 0)) {
             break;
           }
         } catch (_) {}
@@ -1262,7 +1265,7 @@ export async function runSelectedRepairPlan() {
   }
   const allFixes = (state.report && state.report.auto_fixes) || [];
   const chosen = allFixes.filter(f => checked.includes(f.id));
-  const preview = chosen.map((f, i) => `${i + 1}. ${f.label}\n   (${f.target_summary || ""})`).join("\n");
+  const preview = chosen.map((f, i) => `${i + 1}. ${f.label}\n   ↳ ${f.target_summary || ""}`).join("\n");
   const ok = await uiConfirm({
     title: `执行已勾选的 ${chosen.length} 项安全修复`,
     badge: "改前自动备份",
@@ -1744,7 +1747,16 @@ export async function changeServerPort() {
     toast(res.message);
     if (res.changed && res.new_url) {
       redirecting = true;
-      setTimeout(() => { window.location.href = res.new_url; }, 450);
+      let targetUrl = res.new_url;
+      try {
+        if (document.documentElement.dataset.embed === "1") {
+          const u = new URL(res.new_url);
+          u.pathname = "/embed";
+          u.search = window.location.search || "";
+          targetUrl = u.toString();
+        }
+      } catch (_) {}
+      setTimeout(() => { window.location.href = targetUrl; }, 450);
     }
   } catch (e) {
     toast(e.message);
@@ -1759,7 +1771,7 @@ export async function changeServerPort() {
 export async function runAutoFix() {
   if (state.repairBusy) { toast("正在执行修复操作，请稍候..."); return; }
   const fixes = (state.report && state.report.auto_fixes) || [];
-  const preview = fixes.map((f, i) => `${i + 1}. ${f.label}\n   (${f.target_summary || ""})`).join("\n");
+  const preview = fixes.map((f, i) => `${i + 1}. ${f.label}\n   ↳ ${f.target_summary || ""}`).join("\n");
   const ok = await uiConfirm({
     title: "一键自动执行安全修复",
     badge: "改前自动备份",
@@ -1875,16 +1887,22 @@ export async function wipeAllLocalData() {
     safeStorageRemove(sessionStorage, "wnd_api_key");
     safeStorageRemove(sessionStorage, "wnd_prev_scan");
     safeStorageRemove(sessionStorage, "wnd_prev_endpoints");
+    safeStorageRemove(sessionStorage, "wnd_kernel_ctrl");
+    safeStorageRemove(sessionStorage, "wnd_kernel_secret");
     const keyEl = document.getElementById("aiKey");
     if (keyEl) keyEl.value = "";
     const qEl = document.getElementById("aiQuestion");
     if (qEl) qEl.value = "";
     clearAiChat(true);
     if (typeof clearScreenshot === "function") clearScreenshot();
-    ["errMatcherInput", "procTraceInput", "appQuickQueryInput", "rawLogExtractInput", "epFilterInput", "customBypassInput"].forEach(id => {
+    ["errMatcherInput", "procTraceInput", "appQuickQueryInput", "rawLogExtractInput", "epFilterInput", "customBypassInput", "kernelCtrlInput", "kernelSecretInput", "kernelConnFilter", "subAuditInput"].forEach(id => {
       const el = document.getElementById(id);
       if (el) el.value = "";
     });
+    const subBadge = document.getElementById("subAuditFileBadge");
+    if (subBadge) { subBadge.style.display = "none"; subBadge.innerHTML = ""; }
+    const subRes = document.getElementById("subAuditResult");
+    if (subRes) subRes.innerHTML = "";
     document.querySelectorAll('#epFilterBar [data-act="filter-ep"]').forEach(btn => {
       btn.classList.toggle("active", btn.dataset.arg === "all");
     });

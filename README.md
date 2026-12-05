@@ -2,16 +2,16 @@
   <img src="./static/netcompass-logo.png" width="96" height="96" alt="NetCompass · 网罗盘 Logo" />
 </p>
 
-<h1 align="center">NetCompass · 网罗盘 v0.2.0</h1>
+<h1 align="center">NetCompass · 网罗盘 v0.2.1</h1>
 <p align="center"><strong>Windows 代理与多应用智能网络诊断修复台 · Clash / Mihomo 生态原生联动驾驶舱</strong></p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-0.2.0-1b6b42?style=flat-square" alt="Version 0.2.0" />
+  <img src="https://img.shields.io/badge/Version-0.2.1-1b6b42?style=flat-square" alt="Version 0.2.1" />
   <img src="https://img.shields.io/badge/Clash%20%2F%20Mihomo-Named%20Pipe%20%2B%20Embed-0e7490?style=flat-square" alt="Clash Mihomo Native Bridge" />
   <img src="https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0078D6?style=flat-square" alt="Windows 10/11" />
   <img src="https://img.shields.io/badge/Python-3.10%2B-3776AB?style=flat-square" alt="Python 3.10+" />
   <img src="https://img.shields.io/badge/CSP-script--src%20'self'-2b7a78?style=flat-square" alt="Strict CSP" />
-  <img src="https://img.shields.io/badge/MCP-Read--Only%20Stdio-6f42c1?style=flat-square" alt="Read-Only MCP" />
+  <img src="https://img.shields.io/badge/MCP-7%20Read--Only%20Tools-6f42c1?style=flat-square" alt="Read-Only MCP" />
   <img src="https://img.shields.io/badge/License-MIT-blue?style=flat-square" alt="MIT License" />
 </p>
 
@@ -28,7 +28,7 @@
 | 你搜索的报错 / 典型症状 | 常见背后真凶 | NetCompass 一键解决方式 |
 | --- | --- | --- |
 | **`ERR_PROXY_CONNECTION_FAILED`** / **`ERR_TUNNEL_CONNECTION_FAILED`** / 关掉 Clash·FlClash·v2rayN 后电脑全断网 | 孤儿系统代理开关（`ProxyEnable=1` 指向死端口）、失效 PAC 脚本、或关闭 TUN 后残留 `198.18.x.x` Fake-IP DNS | 自动识别孤儿代理/死 PAC/Fake-IP，改前自动备份，**一键安全清理 + 免管理员刷新 DNS** |
-| **Steam 商店黑屏 / 错误代码 `-118` / `-105` / `-102`** / `api.steampowered.com` 超时 / 国内测区与下载慢 | 系统代理端口错配、绕过白名单误伤商店域名、或某接口直连受阻却走了直连 | 实测表格行内 **「⚡ 改走代理 / ⇄ 改走直连」** 一键切换；支持主流客户端（FlClash / CuteCloud / Clash Verge / Mihomo Party / v2rayN）**一键安全写入白名单 + 逐字节回滚** |
+| **Steam 商店黑屏 / 错误代码 `-118` / `-105` / `-102`** / `api.steampowered.com` 超时 / 国内直连与下载慢 | 系统代理端口错配、绕过白名单误伤商店域名、或某接口直连受阻却走了直连 | 实测表格行内 **「⚡ 改走代理 / ⇄ 改走直连」** 一键切换；支持主流客户端（FlClash / CuteCloud / Clash Verge / Mihomo Party / v2rayN）**一键安全写入白名单 + 逐字节回滚** |
 | **Git `Recv failure: Connection was reset (10054)`** / **`OpenSSL SSL_connect`** / pip **`ProxyError`** / npm **`ETIMEDOUT`** / **`CERTIFICATE_VERIFY_FAILED`** | 浏览器能上网，但命令行环境变量（`HTTP_PROXY`）、全局 `.gitconfig` / `.npmrc` 残留死端口，或失效 `SSL_CERT_FILE` 证书变量 | Layer 2–3 自动全扫并精准清理死端口/失效证书变量，一键生成多终端配置与**单进程沙盒 `.bat`** |
 | **Cursor / Claude Code / Codex / Gemini / OpenAI 报 `APIConnectionError` / `ConnectTimeout` / `407`** | 系统代理端口指向死端口、客户端切在 Global/Direct 模式、或本机多端口冲突 | 顶部卡片 **「⇄ 切换端口」** 自动发现存活代理端口（区分 HTTP/SOCKS5）一键切换；提供**只读 MCP (`--mcp`)** 让 AI 助手直接自查本机网络 |
 
@@ -46,11 +46,15 @@
 
 ---
 
-## 界面预览（宣纸水墨 · 玄墨夜色双主题）
+## 界面预览（宣纸水墨 · 玄墨夜色 · 内核驾驶舱 · 客户端内嵌模式）
 
 | 宣纸水墨（默认浅色） | 玄墨夜色（深色磨砂） |
 | :---: | :---: |
 | ![宣纸水墨主题预览](./docs/screenshots/preview-ink.png) | ![玄墨夜色主题预览](./docs/screenshots/preview-dark.png) |
+
+| 第 5 页签：Clash / Mihomo 内核联动与离线订阅体检 | 客户端内嵌视图 `/embed?theme=dark`（无侧栏自适应） |
+| :---: | :---: |
+| ![内核联动驾驶舱预览](./docs/screenshots/preview-kernel-cockpit.png) | ![客户端内嵌视图预览](./docs/screenshots/preview-embed-dark.png) |
 
 ---
 
@@ -77,18 +81,20 @@ flowchart LR
 
 ---
 
-## v0.2.0 重磅新增：Clash / Mihomo 生态零 Fork 原生联动（第 5 页签）
+## Clash / Mihomo 生态零 Fork 原生联动（第 5 页签 · v0.2.x）
 
 不魔改任何客户端源码、不绑定任何商业机场，全部基于 `127.0.0.1` 回环与 Win32 原生通道打通 **Clash Verge Rev (140k+ ★)**、**Clash Party / Mihomo Party (27k+ ★)**、**FlClash / CuteCloud (55k+ ★)**、**Clash Nyanpasu** 与 **Mihomo Core**：
 
 1. **Win32 命名管道 + 本机 HTTP 内核驾驶舱（`kernel_bridge.py`）**：
    - 自动发现 `\\.\pipe\verge-mihomo`、`\\.\pipe\MihomoParty*`、`\\.\pipe\ClashParty*`、`\\.\pipe\FlClash*`、`\\.\pipe\clash-nyanpasu*` 等命名管道与本机控制端口（即便客户端默认未暴露 TCP 端口也可直连）。
-   - 支持**策略组并发测速与一键切节点**（含回读校验）、**`Rule / Global / Direct` 运行模式一键切换**、**实时 `/connections` + `/rules` 规则命中透视（含 `198.18.x.x` Fake-IP 标记）**。Secret 严禁回显或落盘。
+   - 支持**策略组并发测速与一键切最优节点**（含回读校验）、**`Rule / Global / Direct` 运行模式一键切换**、**实时 `/connections` + `/rules` 规则命中透视（含 `198.18.x.x` Fake-IP 标记）**，且支持从首页实测表任意域名点击 **「🔍 查规则命中」** 一键跨页溯源。Secret 严禁回显或落盘。
 2. **`/embed` 客户端内嵌面板 + 本机活规则源 `/providers/*`**：
-   - 开放专用于客户端内嵌的紧凑页面 `http://127.0.0.1:8766/embed?theme=dark`（仅允许 `127.0.0.1` / `localhost` / `tauri://localhost` 嵌入，主页 `/` 仍严格保持 `X-Frame-Options: DENY`）。
-   - 实时对外吐出与 NetCompass 应用分流同步的 `/providers/direct.yaml`、`/providers/proxy.yaml` 活规则源及动态覆写脚本 `/providers/override.js`；附带社区独立插件包 [`integrations/netcompass-override.js`](./integrations/netcompass-override.js) 与白名单安全安装器（支持 Dry-Run 预览与覆盖前自动备份）。
+   - 开放专用于客户端内嵌的紧凑页面 `http://127.0.0.1:8766/embed?theme=dark`（仅允许 `127.0.0.1` / `localhost` / `tauri://localhost` / Windows Tauri v2 `http(s)://tauri.localhost` 嵌入，主页 `/` 仍严格保持 `X-Frame-Options: DENY`），右键系统托盘即可一键复制内嵌地址、后台快速体检播报健康分或免管理员刷新 DNS。
+   - 实时对外吐出与 NetCompass 应用分流同步的 `/providers/direct.yaml`、`/providers/proxy.yaml` 活规则源及智能主策略组识别的动态覆写脚本 `/providers/override.js`（空策略组安全保护）；附带社区独立插件包 [`integrations/netcompass-override.js`](./integrations/netcompass-override.js) 与白名单安全安装器（支持 Dry-Run 预览与覆盖前自动备份/一键还原）。
 3. **100% 离线内存订阅 YAML 体检器（`subscription_audit.py`）**：
-   - 纯内存 `yaml.safe_load` 静态排查 `0.0.0.0` 无密控制器、缺失核心 `fake-ip-filter`、`tun` 与 `dns: false` 冲突、`port/mixed-port` 重叠、缺失 `MATCH` 兜底与 Steam 误直连等 6 类高发雷区，输出健康分与一键可抄 `Merge` 修复补丁，**零节点密码/UUID/服务器 IP 回显、绝不联网上传**。
+   - 支持拖入本地 `.yaml/.yml` 文件或粘贴文本（<=2 MB），纯内存 `yaml.safe_load` 静态排查 **12 类高发雷区**（三色 DFS 策略组循环引用、空策略组、`RULE-SET` 引用未定义 `rule-providers`、`0.0.0.0` 无密控制器、缺失核心 `fake-ip-filter`、`tun` 与 `dns: false` 冲突、DoH 缺纯 IP `default-nameserver` 自举死锁、全海外 DNS 缺国内策略、规则引用不存在策略组、`port/mixed-port` 重叠、重名节点、缺失 `MATCH` 与 Steam 误直连），输出健康分与单一无重复键 `Merge` 修复补丁，**零节点密码/UUID/服务器 IP 回显、绝不联网上传**。
+4. **7 工具只读 MCP Server（`--mcp`）**：
+   - 除 6 层网络诊断、报错匹配、补丁生成与进程路由外，新增 `inspect_clash_kernel`、`inspect_clash_rule_hits`、`audit_clash_subscription` 3 个只读工具，让 Cursor / Claude Code / Codex / Antigravity 直接端到端定位系统代理与 Clash 订阅规则问题。
 
 ---
 
@@ -98,8 +104,9 @@ flowchart LR
   - 实时计算综合评分（`S/A/B/C/D` 级）与 4 维分项得分（系统通道、分流准确、线路质量、开发环境），同步展示本次会话最近 5 次分数轨迹与**修前→修后对比战报**。
   - 新增纯浏览器本地 Canvas 渲染的**「📸 战绩海报 PNG」**，自动脱敏并自适应宣纸/玄墨双主题，一键下载并尝试写入剪贴板，发 QQ 群 / 微信 / 小红书 / 抖音无需手动打码。
   - `/api/diagnostics/stream` SSE `<50ms` 首阶段秒出拓扑，有向因果引擎自动折叠连带下游告警；背景动效采用**原生高刷（60–144Hz）离屏预烘光晕 + 连线分桶合批**，丝滑且低 GPU 占用。
-- **零依赖 Win32 原生极速引擎 + RFC 8305 Happy Eyeballs 多 IP 竞速**：
-  - 核心本机 13 层探针全面使用 Win32 `ctypes`（`GetAdaptersAddresses` / `GetExtendedTcpTable` / `CreateToolhelp32Snapshot` / `WinHttpGetDefaultProxyConfiguration`），替代慢速 PowerShell/`tasklist` 子进程，本地体检仅需 **`~130ms`（提速 46×）**；网络探测采用 120ms 错峰并发多 IP 建连与连接池复用，全量体检提速 **4×** 且显著降低假阴性超时。
+- **零依赖 Win32 原生极速引擎、主动协议握手嗅探与核心算法升级**：
+  - 核心本机 13 层探针全面使用 Win32 `ctypes`（`GetAdaptersAddresses` / `GetExtendedTcpTable` 单次 PID 映射 / `CreateToolhelp32Snapshot` / `WinHttpGetDefaultProxyConfiguration`），本地体检仅需 **`~130ms`（提速 46×）**；端口发现采用**零外网 RFC 1928 SOCKS5 + HTTP CONNECT 主动握手嗅探**（精准区分 `Mixed / HTTP / SOCKS5` 与普通 Web 服务并标注进程名）；
+  - 集成 Mihomo 风格 `OverrideMatcher` 后缀 Trie + IPv4/IPv6 CIDR 引擎、Tailscale 风格 Captive Portal 校园网认证拦截检测、RFC 8305 Happy Eyeballs 并发多 IP 竞速、RFC 3550 连续差抖动与确定性快败止损。
 - **行内一键改走代理/直连 + 顶部卡片一键切换系统代理端口**：
   - 实测表格每一行支持直接点击 **「⚡ 改走代理 / ⇄ 改走直连」**，一键同步预期规则与 Windows `ProxyOverride`（改前自动备份、保留 `<local>`、切完自动复检并出分项战报）。
   - 顶部「浏览器与游戏登录开关」卡片支持 **「⇄ 切换端口」** 弹窗：毫秒级展示本机存活代理端口、支持自定义端口实时探活与 `HTTP / SOCKS5` 协议选择、死端口安全门禁拦截与自动备份回滚。

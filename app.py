@@ -106,7 +106,7 @@ from subscription_audit import (
     render_override_js,
     render_rule_provider_yaml,
 )
-from tray import OrphanProxySentinel, start_tray_async, stop_active_tray
+from tray import OrphanProxySentinel, copy_text_to_clipboard, start_tray_async, stop_active_tray
 
 
 class _AppThreadingHTTPServer(ThreadingHTTPServer):
@@ -518,7 +518,7 @@ def make_handler(
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Referrer-Policy", "no-referrer")
             if allow_local_embed:
-                frame_rule = "frame-ancestors 'self' http://127.0.0.1:* http://localhost:* tauri://localhost"
+                frame_rule = "frame-ancestors 'self' http://127.0.0.1:* http://localhost:* tauri://localhost http://tauri.localhost https://tauri.localhost"
             else:
                 self.send_header("X-Frame-Options", "DENY")
                 frame_rule = "frame-ancestors 'none'"
@@ -2060,16 +2060,42 @@ def main() -> None:
                 ctrl.sentinel.acknowledge_cleaned()
             return str(res.get("message", "已检查代理开关"))
 
+        def _tray_quick_scan() -> str:
+            rep = run_full_diagnostics(app_store=ctrl.app_store, deep=False)
+            hs = rep.get("health_score") or {}
+            score = hs.get("score", "-")
+            grade = hs.get("grade", "-")
+            n_issues = len(rep.get("issues") or [])
+            if n_issues == 0:
+                return f"健康分 {score}/100 ({grade}级) · 网络通道畅通，0 项异常。"
+            top_title = str((rep.get("issues") or [{}])[0].get("title") or "发现待优化项")
+            return f"健康分 {score}/100 ({grade}级) · 共 {n_issues} 项提醒，首要：{top_title[:80]}"
+
+        def _tray_flush_dns() -> str:
+            with ctrl.repair_lock:
+                res = flush_dns_cache()
+            return str(res.get("message", "已执行 DNS 缓存刷新"))
+
+        def _tray_copy_embed() -> str:
+            embed_url = f"http://{browser_host}:{ctrl.port}/embed?theme=dark"
+            ok = copy_text_to_clipboard(embed_url)
+            if ok:
+                return f"已复制内嵌面板地址：{embed_url}（可直接贴入 Clash Verge Rev / Clash Party External Web UI）"
+            return f"请手动复制地址：{embed_url}"
+
         tray_ok, notify_fn = start_tray_async(
             on_open=lambda: webbrowser.open(f"http://{browser_host}:{ctrl.port}/"),
             on_exit=ctrl.shutdown,
             sentinel=ctrl.sentinel,
             on_shortcut=lambda: create_desktop_shortcut(),
             on_clean_orphan=_tray_clean_orphan,
+            on_quick_scan=_tray_quick_scan,
+            on_flush_dns=_tray_flush_dns,
+            on_copy_embed=_tray_copy_embed,
         )
         ctrl.sentinel.on_alert = notify_fn
         if tray_ok:
-            print("已启用右下角系统托盘图标（右键可随时打开网页、清理孤儿代理、开关哨兵或安全退出）。")
+            print("已启用右下角系统托盘图标（右键可随时快速体检、刷 DNS、复制嵌入地址、清理孤儿代理、开关哨兵或退出）。")
     if not args.no_browser:
         webbrowser.open(url)
     try:

@@ -221,8 +221,8 @@ export async function createCustomApp() {
   if (!name || !url) { toast("请填写软件名称和要测试的网址"); return; }
   const required_bypass = bypassRaw ? bypassRaw.split(/[,，;\r\n]+/).map(s => s.trim()).filter(Boolean) : [];
   let parsedHost = "";
+  const normalizedUrl = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(url) ? url : `https://${url}`;
   try {
-    const normalizedUrl = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(url) ? url : `https://${url}`;
     parsedHost = (new URL(normalizedUrl).hostname || "").trim().toLowerCase();
   } catch (_) {
     parsedHost = "";
@@ -247,7 +247,7 @@ export async function createCustomApp() {
   const primaryEp = {
     ...(orig && orig.endpoints && orig.endpoints[0] ? orig.endpoints[0] : {}),
     name,
-    url,
+    url: normalizedUrl,
     expected_route,
   };
   delete primaryEp.host;
@@ -471,6 +471,28 @@ export async function applyRecognizedCatalogApp(idx) {
   const m = (state.recognizedMatches || [])[idx];
   if (!m) return;
   try {
+    const normName = String(m.name || "").trim().toLowerCase();
+    const firstHost = String((m.endpoints && m.endpoints[0] && m.endpoints[0].host) || "").trim().toLowerCase();
+    const dup = (state.apps || []).find(a => {
+      if (String(a.name || "").trim().toLowerCase() === normName) return true;
+      if (firstHost && Array.isArray(a.endpoints) && a.endpoints.some(ep => String(ep.host || "").trim().toLowerCase() === firstHost)) {
+        return true;
+      }
+      return false;
+    });
+    if (dup) {
+      if (!dup.enabled) {
+        const tg = await api(`/api/apps/${encodeURIComponent(dup.id)}/toggle`, {
+          method: "POST",
+          body: JSON.stringify({ enabled: true }),
+        });
+        if (Array.isArray(tg.apps)) state.apps = tg.apps;
+        renderApps();
+      }
+      toast(`「${dup.name}」已在检测列表中（已为你保持开启），正在立即单软即测...`, "ok");
+      await testSingleApp(dup.id);
+      return;
+    }
     const res = await api("/api/apps", {
       method: "POST",
       body: JSON.stringify({
@@ -584,7 +606,7 @@ export async function runAiLookupForApp(triggerBtn = null) {
     } catch (_) {}
   }
   const proxyMode = (document.getElementById("aiProxyMode") && document.getElementById("aiProxyMode").value) || "auto";
-  const isOllama = baseUrl.includes("127.0.0.1") || baseUrl.includes("localhost");
+  const isOllama = /(?:127\.0\.0\.1|localhost|\[::1\])/i.test(baseUrl);
 
   if (!apiKey && !isOllama) {
     if (banner) {

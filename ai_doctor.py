@@ -223,19 +223,46 @@ def compute_auto_fix_plan(report: dict[str, Any]) -> list[dict[str, Any]]:
             }
         )
     if "MISSING_BYPASS" in codes or "DANGEROUS_BYPASS" in codes:
-        missing_n = len(ov.get("missing_required", []))
-        danger_n = len(ov.get("dangerous_bypass", []))
+        missing_list = [str(x).strip() for x in (ov.get("missing_required") or []) if str(x).strip()]
+        danger_list = [str(x).strip() for x in (ov.get("dangerous_bypass") or []) if str(x).strip()]
+        missing_n = len(missing_list)
+        danger_n = len(danger_list)
+
+        def _fmt_sample(items: list[str]) -> str:
+            head = "、".join(items[:3])
+            return f"{head} 等 {len(items)} 项" if len(items) > 3 else head
+
+        if missing_n > 0 and danger_n > 0:
+            ov_label = "补齐国内网站/国服游戏直连白名单，并移除误伤规则"
+            ov_impact_effect = "国内网站/国服游戏恢复本地低延迟直连；被误绕过的海外商店与服务恢复正常代理加速。"
+        elif danger_n > 0:
+            ov_label = "移除系统直连白名单中的误伤规则，恢复正常代理加速"
+            ov_impact_effect = f"移除被误放入直连白名单的海外规则（{_fmt_sample(danger_list)}），让受影响的海外商店或服务恢复走代理通道。"
+        elif missing_n > 0:
+            ov_label = "把国内网站与国服游戏补入系统直连白名单"
+            ov_impact_effect = f"将缺失的国内/地区直连规则（{_fmt_sample(missing_list)}）补入系统白名单，恢复本地低延迟直连。"
+        else:
+            ov_label = "优化系统直连白名单"
+            ov_impact_effect = "按当前勾选软件的规则整理系统直连白名单。"
+
+        summary_parts: list[str] = []
+        if missing_n > 0:
+            summary_parts.append(f"补齐 {missing_n} 项国内直连：{_fmt_sample(missing_list)}")
+        if danger_n > 0:
+            summary_parts.append(f"移除 {danger_n} 项误伤规则：{_fmt_sample(danger_list)}")
+        if not summary_parts:
+            summary_parts.append("按当前勾选规则重新整理直连白名单")
+        target_summary = f"调整系统直连白名单 — {'；'.join(summary_parts)}；当前系统代理通道: {port_text}"
+
         plan.append(
             {
                 "id": "sync_override",
-                "label": "把国内网站/游戏测区改回直连，并清掉误伤规则",
-                "target_summary": (
-                    f"调整系统直连白名单（补齐 {missing_n} 项国内直连，移除 {danger_n} 项误伤规则；当前系统代理通道: {port_text}）"
-                ),
+                "label": ov_label,
+                "target_summary": target_summary,
                 "ports": [port_text] if w.get("proxy_enable") and port_text != "未开启" else ["系统直连白名单 (ProxyOverride)"],
                 "impact": (
                     "• 修改对象：仅更新当前用户直连绕过列表（ProxyOverride），不修改任何节点密码或加速软件账号。\n"
-                    "• 修复后影响：国内网址/国内软件/游戏测区恢复本地低延迟直连；被误绕过的海外商店（如 Steam）恢复正常代理加速。\n"
+                    f"• 修复后影响：{ov_impact_effect}\n"
                     "• 注意事项：若 CuteCloud / Clash Verge 正在运行，后续在软件内反复切换系统代理开关时可能会覆写此处规则，可配合“通用 YAML 规则片段”彻底固化。"
                 ),
                 "default_checked": True,
@@ -341,7 +368,7 @@ def _plain_issue_sentence(issue: dict[str, Any]) -> str:
         "TUN_AND_SYSPROXY_BOTH_ACTIVE": "你的加速软件同时开了“系统代理”和“虚拟加速网卡”两种模式，两个开关打架容易导致游戏联机失败或卡顿。",
         "HOSTS_OVERRIDE_CONFLICT": "电脑的本地网址映射表里还留着几条以前加速工具改过的旧记录，可能会把正常网址指到旧地址去。",
         "DANGEROUS_BYPASS": "系统白名单里不小心把需要加速的海外商店/网站（如 Steam 商店）设成了“不走代理”，这会导致你直接打不开商店。",
-        "MISSING_BYPASS": "有几个国内网站或游戏测区接口没有放进“直连白名单”，结果它们也绕远路去国外转了一圈，容易变慢或活动显示异常。",
+        "MISSING_BYPASS": "有几个国内网站或国服游戏/地区检测接口没有放进“直连白名单”，结果它们也绕远路去国外转了一圈，容易变慢或活动显示异常。",
         "CLIENT_CONFIG_DRIFT": "你电脑里装的代理软件自己的配置文件里少了部分直连规则，下次重启或切换代理开关时，可能会把刚才修好的设置重新盖掉。",
         "STALE_FAKE_IP_DNS": "系统临时网址缓存里还留着几条上次开虚拟网卡时的旧地址，没开虚拟网卡时就会连不上。",
         "CLIENT_RUNTIME_MODE_MISMATCH": "代理软件虽然配置好了分流列表，但软件内存里当前切到了全局(Global)或直连(Direct)模式，需要手动切回 Rule(规则分流)。",
@@ -351,6 +378,7 @@ def _plain_issue_sentence(issue: dict[str, Any]) -> str:
         "IPV6_BLACKHOLE_RISK": "目标网站返回了 IPv6 地址但当前活动物理网卡没有 IPv6 默认网关，可能触发 3~5 秒 IPv6 超时回退。",
         "PROXY_NODE_UNREACHABLE": "代理软件的本地端口虽然开着，但你当前选中的海外节点实际连不通目标网站，需要去代理软件里换个可用节点。",
         "ENDPOINT_UNSTABLE": "有部分网站刚才测速时出现偶发丢包或延迟非常高，网络正在波动或节点拥堵。",
+        "CAPTIVE_PORTAL_DETECTED": "当前 Wi-Fi / 校园网正在强制跳转网页登录认证（Captive Portal），在浏览器完成登录放行前所有直连与代理节点都会被拦截。",
     }
     if code in mapping:
         return mapping[code]

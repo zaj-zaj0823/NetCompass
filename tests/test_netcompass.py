@@ -1803,7 +1803,18 @@ class TestHttpServerV2(unittest.TestCase):
             mcp_lines = [json.loads(ln) for ln in mcp_proc.stdout.decode("utf-8").splitlines() if ln.strip()]
             self.assertEqual([m["id"] for m in mcp_lines], [1, 2, 3, 4])
             tool_names = [t["name"] for t in mcp_lines[1]["result"]["tools"]]
-            self.assertEqual(tool_names, ["diagnose_windows_network", "match_network_error", "generate_bypass_patch", "inspect_process_route"])
+            self.assertEqual(
+                tool_names,
+                [
+                    "diagnose_windows_network",
+                    "match_network_error",
+                    "generate_bypass_patch",
+                    "inspect_process_route",
+                    "inspect_clash_kernel",
+                    "inspect_clash_rule_hits",
+                    "audit_clash_subscription",
+                ],
+            )
             err_call = json.loads(mcp_lines[2]["result"]["content"][0]["text"])
             self.assertTrue(err_call["matched"])
             sb_call = json.loads(mcp_lines[3]["result"]["content"][0]["text"])

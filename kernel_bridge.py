@@ -111,6 +111,8 @@ def _get_kernel32() -> Any:
                 ctypes.POINTER(wintypes.DWORD),
             ]
             dll.PeekNamedPipe.restype = wintypes.BOOL
+            dll.WaitNamedPipeW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD]
+            dll.WaitNamedPipeW.restype = wintypes.BOOL
             dll.CloseHandle.argtypes = [wintypes.HANDLE]
             dll.CloseHandle.restype = wintypes.BOOL
             _KERNEL32_DLL = dll
@@ -209,6 +211,34 @@ def list_active_mihomo_pipes() -> list[str]:
         return []
 
 
+_MAX_PIPE_BODY_BYTES = 16 * 1024 * 1024
+
+
+def _is_chunked_complete(body_bytes: bytes) -> bool:
+    """准确判断 HTTP/1.1 chunked 响应是否已收到结束 0-chunk（兼容空 chunked 体、chunk 扩展与尾部 Trailer）。"""
+    pos = 0
+    n = len(body_bytes)
+    while pos < n:
+        crlf = body_bytes.find(b"\r\n", pos)
+        if crlf == -1:
+            return False
+        size_line = body_bytes[pos:crlf].split(b";", 1)[0].strip()
+        try:
+            chunk_len = int(size_line, 16)
+        except ValueError:
+            return False
+        pos = crlf + 2
+        if chunk_len == 0:
+            # 零块后可能直接是 \r\n（无 Trailer），或若干 Trailer 行后接 \r\n\r\n
+            if body_bytes[pos : pos + 2] == b"\r\n":
+                return True
+            return body_bytes.find(b"\r\n\r\n", pos) != -1
+        if pos + chunk_len + 2 > n:
+            return False
+        pos += chunk_len + 2
+    return False
+
+
 def _decode_chunked_body(raw: bytes) -> bytes:
     out = bytearray()
     pos = 0
@@ -224,6 +254,9 @@ def _decode_chunked_body(raw: bytes) -> bytes:
             break
         pos = crlf + 2
         if chunk_len <= 0:
+            break
+        if pos + chunk_len > n:
+            out.extend(raw[pos:n])
             break
         out.extend(raw[pos : pos + chunk_len])
         pos += chunk_len + 2
@@ -282,18 +315,29 @@ def _win32_named_pipe_exchange(pipe_path: str, req_bytes: bytes, timeout_sec: fl
     OPEN_EXISTING = 3
     invalid_handle = ctypes.c_void_p(-1).value
 
-    handle = k32.CreateFileW(
-        pipe_path,
-        GENERIC_READ | GENERIC_WRITE,
-        0,
-        None,
-        OPEN_EXISTING,
-        0,
-        None,
-    )
+    handle = invalid_handle
+    last_err = 0
+    for _attempt in range(6):
+        handle = k32.CreateFileW(
+            pipe_path,
+            GENERIC_READ | GENERIC_WRITE,
+            0,
+            None,
+            OPEN_EXISTING,
+            0,
+            None,
+        )
+        if handle and handle != invalid_handle:
+            break
+        last_err = ctypes.get_last_error()
+        # ERROR_PIPE_BUSY (231)：并发连接瞬时占满，调用 WaitNamedPipeW 退避重试
+        if last_err == 231:
+            k32.WaitNamedPipeW(pipe_path, 250)
+            time.sleep(0.015)
+            continue
+        break
     if not handle or handle == invalid_handle:
-        err = ctypes.get_last_error()
-        raise OSError(f"无法打开命名管道 {pipe_path} (WinError {err})")
+        raise OSError(f"无法打开命名管道 {pipe_path} (WinError {last_err})")
 
     try:
         total_written = 0
@@ -309,13 +353,16 @@ def _win32_named_pipe_exchange(pipe_path: str, req_bytes: bytes, timeout_sec: fl
 
         buf = bytearray()
         deadline = time.monotonic() + max(0.4, float(timeout_sec))
-        read_buf = ctypes.create_string_buffer(8192)
+        read_chunk_sz = 65536
+        read_buf = ctypes.create_string_buffer(read_chunk_sz)
         headers_parsed = False
         expected_total: Optional[int] = None
         is_chunked = False
+        no_body_status = False
         body_start = 0
+        idle_polls = 0
 
-        while time.monotonic() < deadline and len(buf) < 4 * 1024 * 1024:
+        while time.monotonic() < deadline and len(buf) < _MAX_PIPE_BODY_BYTES:
             avail = wintypes.DWORD(0)
             peek_ok = k32.PeekNamedPipe(handle, None, 0, None, ctypes.byref(avail), None)
             if not peek_ok:
@@ -328,14 +375,18 @@ def _win32_named_pipe_exchange(pipe_path: str, req_bytes: bytes, timeout_sec: fl
                 raise OSError(f"探测命名管道数据失败 (WinError {err})")
             if avail.value == 0:
                 if headers_parsed:
+                    if no_body_status:
+                        break
                     if expected_total is not None and len(buf) >= expected_total:
                         break
-                    if is_chunked and b"\r\n0\r\n\r\n" in buf[body_start:]:
+                    if is_chunked and _is_chunked_complete(bytes(buf[body_start:])):
                         break
-                time.sleep(0.015)
+                idle_polls += 1
+                time.sleep(0.002 if idle_polls < 10 else 0.008)
                 continue
 
-            to_read = min(8192, int(avail.value))
+            idle_polls = 0
+            to_read = min(read_chunk_sz, int(avail.value))
             n_read = wintypes.DWORD(0)
             ok_r = k32.ReadFile(handle, read_buf, to_read, ctypes.byref(n_read), None)
             if not ok_r:
@@ -354,19 +405,26 @@ def _win32_named_pipe_exchange(pipe_path: str, req_bytes: bytes, timeout_sec: fl
                 if sep != -1:
                     headers_parsed = True
                     body_start = sep + 4
-                    head_txt = bytes(buf[:sep]).decode("iso-8859-1", errors="replace").lower()
-                    for ln in head_txt.splitlines()[1:]:
-                        if ln.startswith("content-length:"):
+                    head_lines = bytes(buf[:sep]).decode("iso-8859-1", errors="replace").splitlines()
+                    if head_lines:
+                        st_parts = head_lines[0].strip().split(None, 2)
+                        if len(st_parts) >= 2 and st_parts[1] in ("204", "304"):
+                            no_body_status = True
+                    for ln in head_lines[1:]:
+                        low_ln = ln.lower()
+                        if low_ln.startswith("content-length:"):
                             try:
-                                expected_total = body_start + int(ln.split(":", 1)[1].strip())
+                                expected_total = body_start + int(low_ln.split(":", 1)[1].strip())
                             except ValueError:
                                 expected_total = None
-                        elif ln.startswith("transfer-encoding:") and "chunked" in ln:
+                        elif low_ln.startswith("transfer-encoding:") and "chunked" in low_ln:
                             is_chunked = True
             if headers_parsed:
+                if no_body_status:
+                    break
                 if expected_total is not None and len(buf) >= expected_total:
                     break
-                if is_chunked and b"\r\n0\r\n\r\n" in buf[body_start:]:
+                if is_chunked and _is_chunked_complete(bytes(buf[body_start:])):
                     break
         return bytes(buf)
     finally:
@@ -751,6 +809,7 @@ def get_kernel_overview(
     except Exception:
         proxies_map = {}
 
+    cur_mode_low = str(cfg_payload.get("mode") or "rule").lower()
     groups: list[dict[str, Any]] = []
     for gname, gobj in proxies_map.items():
         if not isinstance(gobj, dict):
@@ -758,7 +817,8 @@ def get_kernel_overview(
         gtype = str(gobj.get("type") or "")
         if gtype not in _GROUP_TYPES:
             continue
-        if gname.upper() == "GLOBAL":
+        # 仅在 Global 模式下展示 GLOBAL 组（供用户切换全局出口），Rule/Direct 模式隐藏保持清爽
+        if gname.upper() == "GLOBAL" and cur_mode_low != "global":
             continue
         members = [str(m) for m in (gobj.get("all") or []) if str(m).strip()]
         now_node = str(gobj.get("now") or "")
@@ -785,8 +845,15 @@ def get_kernel_overview(
                 "nodes": member_details,
             }
         )
-    # 优先把 Selector 策略组排在前面
-    groups.sort(key=lambda g: (0 if g["selectable"] else 1, -g["total_nodes"], g["name"].lower()))
+    # Global 模式下把 GLOBAL 置顶，其余按 Selector 优先与节点数排序
+    groups.sort(
+        key=lambda g: (
+            0 if (cur_mode_low == "global" and g["name"].upper() == "GLOBAL") else 1,
+            0 if g["selectable"] else 1,
+            -g["total_nodes"],
+            g["name"].lower(),
+        )
+    )
 
     tun_obj = cfg_payload.get("tun") if isinstance(cfg_payload.get("tun"), dict) else {}
     return {
@@ -859,37 +926,72 @@ def test_group_delays(
         raise KeyError(f"未在内核中找到策略组: {gname}")
 
     all_members = [str(m) for m in (gobj.get("all") or []) if str(m).strip()]
-    test_candidates = [m for m in all_members if m.upper() not in _META_NODES][:clamped_max]
+    non_meta_members = [m for m in all_members if m.upper() not in _META_NODES]
     qs = urlencode({"timeout": str(clamped_ms), "url": clean_url})
-    http_timeout = max(2.0, clamped_ms / 1000.0 + 1.2)
-
-    def _probe_node(node_name: str) -> dict[str, Any]:
-        node_obj = proxies_map.get(node_name) if isinstance(proxies_map.get(node_name), dict) else {}
-        ntype = str(node_obj.get("type") or "")
-        encoded_name = quote(node_name, safe="")
-        try:
-            code, res = _send_kernel_request(
-                target,
-                "GET",
-                f"/proxies/{encoded_name}/delay?{qs}",
-                timeout_sec=http_timeout,
-                request_fn=request_fn,
-            )
-            if code == 200 and isinstance(res, dict) and int(res.get("delay", 0) or 0) > 0:
-                return {
-                    "name": node_name,
-                    "type": ntype,
-                    "ok": True,
-                    "delay_ms": int(res["delay"]),
-                    "error": "",
-                }
-            err_msg = str(res.get("message") or f"HTTP {code}") if isinstance(res, dict) else f"HTTP {code}"
-            return {"name": node_name, "type": ntype, "ok": False, "delay_ms": None, "error": err_msg[:80]}
-        except Exception as exc:
-            return {"name": node_name, "type": ntype, "ok": False, "delay_ms": None, "error": str(exc)[:80]}
+    http_timeout = max(2.0, clamped_ms / 1000.0 + 1.5)
 
     results: list[dict[str, Any]] = []
-    if test_candidates:
+    truncated_count = 0
+    used_native_group_api = False
+
+    # 优先尝试 Mihomo 原生单请求全组并发测速 API：GET /group/{group}/delay（零管道并发拥塞、突破 40 节点上限）
+    if non_meta_members:
+        try:
+            enc_group = quote(gname, safe="")
+            gcode, gres = _send_kernel_request(
+                target,
+                "GET",
+                f"/group/{enc_group}/delay?{qs}",
+                timeout_sec=max(http_timeout, clamped_ms / 1000.0 + 2.5),
+                request_fn=request_fn,
+            )
+            if gcode == 200 and isinstance(gres, dict) and gres and "message" not in gres and "raw" not in gres:
+                used_native_group_api = True
+                for node_name in non_meta_members:
+                    node_obj = proxies_map.get(node_name) if isinstance(proxies_map.get(node_name), dict) else {}
+                    ntype = str(node_obj.get("type") or "")
+                    raw_d = gres.get(node_name)
+                    try:
+                        d_int = int(raw_d) if raw_d is not None else 0
+                    except (TypeError, ValueError):
+                        d_int = 0
+                    if d_int > 0:
+                        results.append({"name": node_name, "type": ntype, "ok": True, "delay_ms": d_int, "error": ""})
+                    else:
+                        results.append({"name": node_name, "type": ntype, "ok": False, "delay_ms": None, "error": "超时或不可达"})
+        except Exception:
+            used_native_group_api = False
+
+    # 兼容旧版 Clash 内核（/group/{g}/delay 返回 404 时平滑回退逐节点并发测速）
+    if not used_native_group_api and non_meta_members:
+        test_candidates = non_meta_members[:clamped_max]
+        truncated_count = max(0, len(non_meta_members) - len(test_candidates))
+
+        def _probe_node(node_name: str) -> dict[str, Any]:
+            node_obj = proxies_map.get(node_name) if isinstance(proxies_map.get(node_name), dict) else {}
+            ntype = str(node_obj.get("type") or "")
+            encoded_name = quote(node_name, safe="")
+            try:
+                code, res = _send_kernel_request(
+                    target,
+                    "GET",
+                    f"/proxies/{encoded_name}/delay?{qs}",
+                    timeout_sec=http_timeout,
+                    request_fn=request_fn,
+                )
+                if code == 200 and isinstance(res, dict) and int(res.get("delay", 0) or 0) > 0:
+                    return {
+                        "name": node_name,
+                        "type": ntype,
+                        "ok": True,
+                        "delay_ms": int(res["delay"]),
+                        "error": "",
+                    }
+                err_msg = str(res.get("message") or f"HTTP {code}") if isinstance(res, dict) else f"HTTP {code}"
+                return {"name": node_name, "type": ntype, "ok": False, "delay_ms": None, "error": err_msg[:80]}
+            except Exception as exc:
+                return {"name": node_name, "type": ntype, "ok": False, "delay_ms": None, "error": str(exc)[:80]}
+
         workers = min(8, len(test_candidates))
         with ThreadPoolExecutor(max_workers=workers) as pool:
             results = list(pool.map(_probe_node, test_candidates))
@@ -898,6 +1000,7 @@ def test_group_delays(
     alive_items = [r for r in results if r["ok"]]
     best = alive_items[0] if alive_items else None
     cur_now = str(gobj.get("now") or "")
+    trunc_tip = f"（已测前 {len(results)} 项，余 {truncated_count} 项未测）" if truncated_count else ""
     return {
         "ok": True,
         "group": gname,
@@ -905,13 +1008,15 @@ def test_group_delays(
         "current_node": cur_now,
         "test_url": clean_url,
         "tested_count": len(results),
+        "truncated_count": truncated_count,
+        "used_native_group_api": used_native_group_api,
         "alive_count": len(alive_items),
         "best_node": best,
         "results": results,
         "message": (
-            f"策略组「{gname}」测速完成：{len(alive_items)}/{len(results)} 个节点可用，最优推荐「{best['name']}」({best['delay_ms']}ms)。"
+            f"策略组「{gname}」测速完成：{len(alive_items)}/{len(results)} 个节点可用{trunc_tip}，最优推荐「{best['name']}」({best['delay_ms']}ms)。"
             if best
-            else f"策略组「{gname}」测速完成：所测 {len(results)} 个节点均超时不可达，请检查订阅有效期或本地网络。"
+            else f"策略组「{gname}」测速完成：所测 {len(results)} 个节点均超时不可达{trunc_tip}，请检查订阅有效期或本地网络。"
         ),
     }
 
@@ -1127,7 +1232,9 @@ def inspect_live_rule_hits(
             proc = str(meta.get("process") or "").strip()
             rule = str(c.get("rule") or "").strip()
             rule_payload = str(c.get("rulePayload") or "").strip()
-            chains = [str(x) for x in (c.get("chains") or []) if str(x).strip()]
+            raw_chains = [str(x) for x in (c.get("chains") or []) if str(x).strip()]
+            # Mihomo /connections 语义：chains[0] 为最终出口节点，chains[-1] 为入口策略组；反转为「策略组 → 出口节点」直观展示
+            chains = list(reversed(raw_chains))
             if q and q not in host.lower() and q not in proc.lower() and q not in rule_payload.lower() and q not in " ".join(chains).lower():
                 continue
             is_fake = dst_ip.startswith("198.18.") or dst_ip.startswith("198.19.")
@@ -1153,9 +1260,12 @@ def inspect_live_rule_hits(
         conns_out = []
 
     total_rules = 0
+    rules_truncated = False
     matched_rules: list[dict[str, str]] = []
     try:
-        rcode, rdata = _send_kernel_request(target, "GET", "/rules", timeout_sec=2.0, request_fn=request_fn)
+        rcode, rdata = _send_kernel_request(target, "GET", "/rules", timeout_sec=4.5, request_fn=request_fn)
+        if rcode == 200 and isinstance(rdata, dict) and "raw" in rdata and "rules" not in rdata:
+            rules_truncated = True
         raw_rules = (rdata.get("rules") or []) if (rcode == 200 and isinstance(rdata, dict)) else []
         total_rules = len(raw_rules)
         for r in raw_rules:
@@ -1165,7 +1275,15 @@ def inspect_live_rule_hits(
             rpay = str(r.get("payload") or "")
             rprox = str(r.get("proxy") or "")
             if q:
-                if q in rpay.lower() or rpay.lower() in q or q in rprox.lower():
+                rpay_low = rpay.lower().strip()
+                rprox_low = rprox.lower().strip()
+                # 严禁空 payload（如 MATCH）匹配任意筛选词，并对反向后缀匹配施加域名标签边界防误伤
+                hit_pay = bool(rpay_low) and (
+                    q in rpay_low
+                    or (len(rpay_low) >= 4 and (q == rpay_low or q.endswith("." + rpay_low)))
+                )
+                hit_prox = bool(rprox_low) and q in rprox_low
+                if hit_pay or hit_prox:
                     matched_rules.append({"type": rtype, "payload": rpay, "proxy": rprox})
             else:
                 matched_rules.append({"type": rtype, "payload": rpay, "proxy": rprox})
@@ -1181,6 +1299,11 @@ def inspect_live_rule_hits(
         "host_filter": host_filter,
         "connections": conns_out,
         "total_rules": total_rules,
+        "rules_truncated": rules_truncated,
         "matched_rules": matched_rules,
-        "message": f"已抓取 {len(conns_out)} 条实时连接命中记录（内核共加载 {total_rules} 条分流规则）。",
+        "message": (
+            f"已抓取 {len(conns_out)} 条实时连接命中记录（/rules 规则集过大未能完整加载，仅展示活跃连接）。"
+            if rules_truncated
+            else f"已抓取 {len(conns_out)} 条实时连接命中记录（内核共加载 {total_rules} 条分流规则）。"
+        ),
     }

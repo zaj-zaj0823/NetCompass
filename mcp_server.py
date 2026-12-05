@@ -11,11 +11,14 @@ from typing import Any, Callable, Optional, TextIO
 
 from ai_doctor import mask_secret, match_error_text, sanitize_payload
 from app_store import AppRuleStore
+from config import APP_VERSION
+from kernel_bridge import get_kernel_overview, inspect_live_rule_hits
 from net_probe import inspect_process_routing, run_full_diagnostics
 from repair import generate_rule_snippets
+from subscription_audit import audit_subscription_yaml
 
 PROTOCOL_VERSION = "2024-11-05"
-SERVER_INFO = {"name": "netcompass-readonly", "version": "2.0.0"}
+SERVER_INFO = {"name": "netcompass-readonly", "version": APP_VERSION}
 _VALID_PATCH_FORMATS = {"clash", "singbox", "v2rayn"}
 
 
@@ -89,6 +92,41 @@ TOOL_DEFINITIONS = [
             "required": ["process_name"],
         },
     },
+    {
+        "name": "inspect_clash_kernel",
+        "description": "Read-only discovery and status overview of local Clash / Mihomo kernel (Win32 Named Pipe or 127.0.0.1 controller): version, runtime mode, TUN state, proxy groups, and active selected nodes (zero secrets exposed).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "controller": {"type": "string", "description": "Optional loopback controller address, e.g. 127.0.0.1:9097."},
+                "secret": {"type": "string", "description": "Optional controller Bearer secret (never echoed or persisted)."},
+            },
+        },
+    },
+    {
+        "name": "inspect_clash_rule_hits",
+        "description": "Read-only live Clash / Mihomo /connections and /rules X-Ray: filter by host or process to see which subscription rule and proxy chain an app actually hit, plus Fake-IP tagging.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "host_filter": {"type": "string", "description": "Optional domain or process substring filter, e.g. steampowered.com or git."},
+                "limit": {"type": "integer", "description": "Max active connections to return (1-100, default 30)."},
+                "controller": {"type": "string", "description": "Optional loopback controller address, e.g. 127.0.0.1:9097."},
+                "secret": {"type": "string", "description": "Optional controller Bearer secret (never echoed or persisted)."},
+            },
+        },
+    },
+    {
+        "name": "audit_clash_subscription",
+        "description": "100% offline in-memory static audit of a Clash / Mihomo subscription YAML (<=2 MB): checks fake-ip-filter, exposed 0.0.0.0 controller, TUN/DNS deadlock, invalid rule proxy-group refs, port conflicts, and returns a sanitized score + Merge fix patch.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "yaml_text": {"type": "string", "description": "Raw Clash / Mihomo YAML content to audit locally in memory."},
+            },
+            "required": ["yaml_text"],
+        },
+    },
 ]
 
 
@@ -97,6 +135,9 @@ def handle_mcp_message(
     diag_fn: Optional[Callable[..., dict[str, Any]]] = None,
     app_store: Optional[AppRuleStore] = None,
     process_route_fn: Callable[..., dict[str, Any]] = inspect_process_routing,
+    kernel_overview_fn: Callable[..., dict[str, Any]] = get_kernel_overview,
+    kernel_rule_hits_fn: Callable[..., dict[str, Any]] = inspect_live_rule_hits,
+    sub_audit_fn: Callable[[str], dict[str, Any]] = audit_subscription_yaml,
 ) -> Optional[dict[str, Any]]:
     """处理单条 JSON-RPC 2.0 MCP 请求；通知消息（无 id 键）返回 None。"""
     has_id = "id" in msg
@@ -199,6 +240,30 @@ def handle_mcp_message(
                     if not (1 <= valid_port <= 65535):
                         raise ValueError("proxy_port 必须在 1 ~ 65535 之间")
                 payload = sanitize_payload(process_route_fn(pname, valid_port))
+            elif tname == "inspect_clash_kernel":
+                ctrl = str(targs.get("controller") or "").strip()
+                sec = str(targs.get("secret") or "").strip()
+                raw_ov = kernel_overview_fn(custom_controller=ctrl, custom_secret=sec)
+                payload = sanitize_payload(raw_ov)
+            elif tname == "inspect_clash_rule_hits":
+                ctrl = str(targs.get("controller") or "").strip()
+                sec = str(targs.get("secret") or "").strip()
+                hfilter = str(targs.get("host_filter") or "").strip()
+                raw_lim = targs.get("limit", 30)
+                if isinstance(raw_lim, bool) or isinstance(raw_lim, float):
+                    raise ValueError("limit 必须是 1 ~ 100 之间的整数")
+                try:
+                    lim = int(raw_lim)
+                except (TypeError, ValueError) as exc:
+                    raise ValueError("limit 必须是 1 ~ 100 之间的整数") from exc
+                lim = max(1, min(100, lim))
+                raw_hits = kernel_rule_hits_fn(host_filter=hfilter, limit=lim, custom_controller=ctrl, custom_secret=sec)
+                payload = sanitize_payload(raw_hits)
+            elif tname == "audit_clash_subscription":
+                raw_yaml = targs.get("yaml_text")
+                if not isinstance(raw_yaml, str) or not raw_yaml.strip():
+                    raise ValueError("yaml_text 必须是非空 Clash / Mihomo YAML 字符串")
+                payload = sanitize_payload(sub_audit_fn(raw_yaml))
             else:
                 return _err(-32602, f"Unknown tool: {tname}")
 
@@ -214,7 +279,8 @@ def handle_mcp_message(
                 }
             )
         except Exception as exc:
-            safe_err = mask_secret(str(exc))
+            extra_sec = str(targs.get("secret") or "").strip()
+            safe_err = mask_secret(str(exc), extra_sec)
             return _ok(
                 {
                     "content": [{"type": "text", "text": json.dumps({"ok": False, "error": safe_err}, ensure_ascii=False)}],
