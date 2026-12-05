@@ -2,6 +2,15 @@
 
 All notable changes to **NetCompass** are documented in this file.
 
+## [0.1.1] - 2026-12-05
+
+### Repair Persistence, Official WinINet API Sync & Rebound Detection
+- **Official WinINet Per-Connection Sync (`InternetSetOptionW(75)`)**: Atomically synchronizes Windows 10/11 `Connections\DefaultConnectionSettings` (including WPAD `0x08` bit) alongside flat registry keys, uses true `DeleteValue` when clearing `AutoConfigURL`, preserves `REG_EXPAND_SZ` for `%VAR%` environment variables, and reads WPAD authoritatively from `DefaultConnectionSettings`.
+- **Symmetric Bypass Health & Cross-App Conflict Elimination**: Unified WinINet and all client inspectors (`FlClash/CuteCloud`, `Clash Verge Rev`, `Mihomo Party`, `v2rayN`) on `analyze_override_health` ↔ `_is_forbidden_bypass_token`, eliminating read/write asymmetry on broad wildcards (`*.com`, `*steampowered*`, `*`) and cross-app rule ping-pong loops; `switch_endpoint_route` now rolls back SQLite on WinINet write failures and `repoint_proxy_to_alive_port` also clears coexisting orphan PAC URLs.
+- **HKLM / Process Scope Isolation, DevTool & Nested Client Hardening**: Separated `hkcu` / `hklm` / `process` sources across proxy & TLS/CA env checks so HKLM/process-only items never loop inside auto-fix; added XDG `~/.config/git/config` + pure-Python INI fallback and `.npmrc` quote/`proxy=null` protection; added nested `Mihomo Party` (`sysProxy.bypass`) and `v2rayN v6/v7` (`systemProxyItem.systemProxyExceptions`) support, elevated-process stop verification, and offline portable `v2rayN` restore.
+- **End-to-End Rebound Propagation & Prominent UI Alerts**: `run_safe_auto_fix` and `apply_campus_intranet_bypass` now propagate `verified_persisted` and `reverted_steps` after a real-registry settle check; all 15 frontend repair actions capture targeted pre-repair snapshots and display a high-visibility red rebound warning banner (`.repair-outcome-banner.rebound`) whenever an external client/daemon/task overwrites a fix; Flutter restart polling upgraded to `/api/proxy-ports` up to 8s.
+- **Test Coverage**: Expanded `-W error` test suite (both normal and `cp1252` English Windows environments) to **`54/54` passing** with `test_16_persistence_rebound_and_asymmetry_guards`.
+
 ## [0.1.0] - 2026-12-05
 
 ### Initial Public Release

@@ -3969,7 +3969,7 @@ async function exportDiagnosticPosterPng(btnEl = null) {
 
     ctx.fillStyle = C.title;
     ctx.font = "700 19px 'Segoe UI', 'Microsoft YaHei', sans-serif";
-    ctx.fillText(`NetCompass · 网罗盘 v${state.version || "0.1.0"}  ·  开源免费 Windows 网络诊断台`, 80, 1048);
+    ctx.fillText(`NetCompass · 网罗盘 v${state.version || "0.1.1"}  ·  开源免费 Windows 网络诊断台`, 80, 1048);
     ctx.textAlign = "right";
     ctx.fillStyle = C.muted;
     ctx.font = "600 17px 'Segoe UI', 'Microsoft YaHei', sans-serif";

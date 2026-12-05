@@ -2,11 +2,11 @@
   <img src="./static/netcompass-logo.png" width="96" height="96" alt="NetCompass Logo" />
 </p>
 
-<h1 align="center">NetCompass v0.1.0</h1>
+<h1 align="center">NetCompass v0.1.1</h1>
 <p align="center"><strong>Intelligent Windows Proxy &amp; Multi-App Network Diagnostic Console</strong></p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-0.1.0-1b6b42?style=flat-square" alt="Version 0.1.0" />
+  <img src="https://img.shields.io/badge/Version-0.1.1-1b6b42?style=flat-square" alt="Version 0.1.1" />
   <img src="https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0078D6?style=flat-square" alt="Windows 10/11" />
   <img src="https://img.shields.io/badge/Python-3.10%2B-3776AB?style=flat-square" alt="Python 3.10+" />
   <img src="https://img.shields.io/badge/CSP-script--src%20'self'-2b7a78?style=flat-square" alt="Strict CSP" />
