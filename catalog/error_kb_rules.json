@@ -1,0 +1,495 @@
+{
+  "version": "1.0.0",
+  "categories": {
+    "proxy_core": "系统代理与通道核心异常",
+    "git_cli": "Git 与终端连接异常",
+    "tls_certificate": "HTTPS / TLS 握手与中间人证书",
+    "dns_routing": "DNS 解析与直连/分流规则",
+    "ai_agent": "海外 AI Agent 与地区风控",
+    "container_wsl": "WSL2 与 Docker Desktop 网络代理",
+    "windows_uwp": "Microsoft Store 与 UWP 回环隔离",
+    "gaming_nat": "Xbox Teredo / NAT 与游戏联机",
+    "dev_toolchain": "包管理器与构建工具（pip/uv/conda/cargo/go/maven/gradle）",
+    "enterprise_network": "企业 PAC 脚本与 407 代理鉴权",
+    "symptom_guide": "常见自然语言症状向导"
+  },
+  "rules": [
+    {
+      "id": "err_proxy_conn_failed",
+      "kind": "error",
+      "category": "proxy_core",
+      "severity": "critical",
+      "priority": 90,
+      "patterns": [
+        "ERR_PROXY_CONNECTION_FAILED",
+        "unable to connect to the proxy server",
+        "proxyconnectionerror",
+        "无法连接到代理服务器"
+      ],
+      "title": "电脑系统代理开关残留（指向了一个已关闭的代理端口）",
+      "cause": "代理软件退出后没有把 Windows 系统代理开关关闭，导致浏览器、Steam 等软件一直往死端口发请求。",
+      "suggestion": "先确认是否还开着代理软件；如果没开，直接去「3. 一键安全修复」点击「清理失效的残留代理开关」即可秒恢复。",
+      "commands": [],
+      "action_type": "clear_orphan",
+      "action_label": "去一键清理残留代理开关",
+      "target_tab": "repair"
+    },
+    {
+      "id": "err_git_reset_or_port443",
+      "kind": "error",
+      "category": "git_cli",
+      "severity": "high",
+      "priority": 85,
+      "patterns": [
+        "Recv failure:\\s*Connection was reset",
+        "Failed to connect to .{0,120} port 443",
+        "schannel:\\s*failed to receive",
+        "OpenSSL SSL_connect:\\s*SSL_ERROR_SYSCALL",
+        "unable to access 'https://github\\.com"
+      ],
+      "title": "Git / 终端没有走代理，或代理端口配置不一致",
+      "cause": "Windows 下 Git 默认有时不会自动继承某些代理模式，直连 GitHub 443 端口时会被连接重置或超时。",
+      "suggestion": "去「3. 一键安全修复」复制 Git 代理设置命令（或先在首页“临时对比端口”测一下你代理软件的实际端口，如 7890 / 10808）。",
+      "commands": [
+        "git config --global --get http.proxy",
+        "git config --global --get https.proxy"
+      ],
+      "action_type": "snippets",
+      "action_label": "去复制 Git 代理配置命令",
+      "target_tab": "repair"
+    },
+    {
+      "id": "err_proxy_tunnel_or_env",
+      "kind": "error",
+      "category": "proxy_core",
+      "severity": "high",
+      "priority": 80,
+      "patterns": [
+        "ERR_TUNNEL_CONNECTION_FAILED",
+        "ProxyError",
+        "Cannot connect to proxy",
+        "CONNECT tunnel failed",
+        "ProxyConnect"
+      ],
+      "title": "命令行环境变量残留死端口，或当前代理节点转发失败",
+      "cause": "pip / uv / conda / 浏览器尝试通过代理建立隧道时失败，常见于环境变量 HTTP_PROXY 指向旧端口，或机场节点暂时不可用。",
+      "suggestion": "先点「安全清理失效环境变量代理」，再到首页用「临时对比端口」确认端口与节点是否畅通。",
+      "commands": [],
+      "action_type": "clear_dead_env",
+      "action_label": "去清理失效环境变量代理",
+      "target_tab": "repair"
+    },
+    {
+      "id": "err_ssl_eof_or_cert",
+      "kind": "error",
+      "category": "tls_certificate",
+      "severity": "high",
+      "priority": 65,
+      "patterns": [
+        "SSLEOFError",
+        "UNEXPECTED_EOF_WHILE_READING",
+        "CERT_AUTHORITY_INVALID",
+        "CERTIFICATE_VERIFY_FAILED"
+      ],
+      "title": "HTTPS/TLS 握手异常（常见于直连干扰、系统时间偏差或 TUN/代理冲突）",
+      "cause": "请求在加密握手阶段被意外断开，或者代理工具同时开了系统代理与虚拟网卡造成路由错乱。",
+      "suggestion": "在首页开启“极客详情”并点击「深度测速 + DNS检查」排查是否命中异常节点或双开冲突。",
+      "commands": [],
+      "action_type": "deep_scan",
+      "action_label": "去首页运行深度测速检查",
+      "target_tab": "overview"
+    },
+    {
+      "id": "err_dns_resolve",
+      "kind": "error",
+      "category": "dns_routing",
+      "severity": "high",
+      "priority": 78,
+      "patterns": [
+        "ERR_NAME_NOT_RESOLVED",
+        "getaddrinfo failed",
+        "Could not resolve host",
+        "NameResolutionError"
+      ],
+      "title": "域名 DNS 解析失败（或残留 Fake-IP 缓存）",
+      "cause": "电脑没能把网址翻译成 IP 地址，常见于切换 TUN 虚拟网卡后 DNS 缓存未刷新，或本地网络已断开。",
+      "suggestion": "点击首页「深度测速 + DNS检查」对比本地 DNS 与阿里 DoH 解析结果，并在命令行运行 ipconfig /flushdns。",
+      "commands": [
+        "ipconfig /flushdns"
+      ],
+      "action_type": "deep_scan",
+      "action_label": "去首页运行 DoH DNS 检查",
+      "target_tab": "overview"
+    },
+    {
+      "id": "err_steam_pubg_common",
+      "kind": "error",
+      "category": "dns_routing",
+      "severity": "medium",
+      "priority": 70,
+      "patterns": [
+        "无网络",
+        "ERR_CONNECTION_TIMED_OUT",
+        "活动.{0,120}消失|国内活动|country-code"
+      ],
+      "title": "分流白名单缺失或商店域名被误加直连",
+      "cause": "国内测区/API 域名绕远走了海外代理，或者商店主站误走了直连导致超时。",
+      "suggestion": "去「3. 一键安全修复」点击「一键优化系统分流白名单」，或在首页勾选对应游戏后重新体检。",
+      "commands": [],
+      "action_type": "sync_override",
+      "action_label": "去一键优化分流白名单",
+      "target_tab": "repair"
+    },
+    {
+      "id": "err_agent_cli_no_proxy",
+      "kind": "error",
+      "category": "ai_agent",
+      "severity": "high",
+      "priority": 75,
+      "patterns": [
+        "APIConnectionError",
+        "ConnectTimeout",
+        "ConnectionRefusedError",
+        "fetch failed",
+        "ECONNRESET",
+        "ETIMEDOUT",
+        "anthropic|claude|generativelanguage|cursor|openai"
+      ],
+      "title": "海外 AI Agent / CLI 未继承代理开关（或需要 TUN 模式）",
+      "cause": "Claude Code / Codex / Cursor / Antigravity / Node.js 等命令行或桌面 Agent 经常不读取系统 WinINet 开关，直接连海外接口会超时或连接重置。",
+      "suggestion": "1) 去「3. 一键安全修复」复制命令行环境变量注入命令；2) 或在代理软件中开启「虚拟网卡 (TUN)」并关闭普通系统代理；3) 到首页开启「AI Agent 与海外编程助手」适配器实测具体接口。",
+      "commands": [],
+      "action_type": "snippets",
+      "action_label": "去复制终端代理 / 查 Agent",
+      "target_tab": "repair"
+    },
+    {
+      "id": "err_agent_region_blocked",
+      "kind": "error",
+      "category": "ai_agent",
+      "severity": "high",
+      "priority": 90,
+      "patterns": [
+        "unsupported_country",
+        "User location is not supported",
+        "not available in your country",
+        "Request not allowed.{0,120}region",
+        "country_region_unsupported"
+      ],
+      "title": "代理线路地区受限（端口通畅，但当前节点 IP 所在地不被 AI/服务商支持）",
+      "cause": "当前使用的代理节点归属地被 Claude / Gemini / OpenAI 等海外服务封禁（如部分港台/高危数据中心节点）。",
+      "suggestion": "这不是电脑设置错误！请在代理软件里切换到美国、日本或新加坡等受支持地区的干净节点，或用首页「临时对比端口」对比备用端口线路。",
+      "commands": [],
+      "action_type": "overview",
+      "action_label": "去问 AI 或切换对比端口",
+      "target_tab": "ai"
+    },
+    {
+      "id": "err_wsl2_docker_proxy",
+      "kind": "error",
+      "category": "container_wsl",
+      "severity": "high",
+      "priority": 92,
+      "patterns": [
+        "localhost proxy configuration detected,? but not mirrored to WSL",
+        "检测到 localhost 代理配置.{0,40}未镜像到 WSL",
+        "networkingMode\\s*=\\s*mirrored",
+        "Error response from daemon:.{0,100}proxyconnect tcp",
+        "registry-1\\.docker\\.io.{0,80}(?:timeout|refused|proxyconnect|TLS handshake timeout)",
+        "Cannot connect to the Docker daemon",
+        "(?:wsl2?|docker).{0,80}(?:127\\.0\\.0\\.1.{0,20}refused|autoProxy|镜像.{0,15}WSL|拉取镜像.{0,20}(?:超时|失败)|proxyconnect)"
+      ],
+      "title": "WSL2 / Docker Desktop 未镜像宿主机代理或镜像拉取超时",
+      "cause": "WSL2 默认 NAT 模式下容器/子系统内的 127.0.0.1 不通向 Windows 宿主机代理端口，或 Docker Desktop 未配置 HTTP/HTTPS Proxy 与镜像加速。",
+      "suggestion": "1) 在 %USERPROFILE%\\.wslconfig 中启用 networkingMode=mirrored 与 autoProxy=true 后执行 wsl --shutdown；2) 代理客户端需开启 Allow LAN（允许局域网连接）；3) 在 Docker Desktop Settings -> Resources -> Proxies 填入宿主机代理。",
+      "commands": [
+        "wsl --status",
+        "docker info"
+      ],
+      "action_type": "snippets",
+      "action_label": "去复制终端与 WSL 代理配置",
+      "target_tab": "repair"
+    },
+    {
+      "id": "err_ms_store_uwp",
+      "kind": "error",
+      "category": "windows_uwp",
+      "severity": "high",
+      "priority": 95,
+      "patterns": [
+        "0x80072EFD",
+        "0x80072EE7",
+        "0x80072F8F",
+        "0x801901F4",
+        "0x80072F7D",
+        "CheckNetIsolation",
+        "LoopbackExempt",
+        "(?:Microsoft Store|微软商店|应用商店|WinStore).{0,80}(?:连不上|打不开|无法连接|错误|代码|代理|转圈|Try that again|Check your connection)"
+      ],
+      "title": "Microsoft Store / UWP 应用商店被回环隔离或 WinHTTP 代理阻断（0x80072EFD / 0x80072EE7）",
+      "cause": "Windows UWP 沙盒应用默认禁止访问 127.0.0.1 回环代理，或后台 WinHTTP 残留了失效代理导致商店无法建连。",
+      "suggestion": "1) 在代理软件中点击「UWP 回环豁免 / Loopback」并重启商店，或开启 TUN 虚拟网卡模式；2) 检查 WinHTTP 是否残留死代理；3) 若无需代理访问商店，可将 *.microsoft.com / *.windowsupdate.com 保持直连。",
+      "commands": [
+        "netsh winhttp show proxy",
+        "CheckNetIsolation LoopbackExempt -s"
+      ],
+      "action_type": "clear_orphan",
+      "action_label": "去检查 WinHTTP 与代理开关",
+      "target_tab": "repair"
+    },
+    {
+      "id": "err_xbox_teredo_nat",
+      "kind": "error",
+      "category": "gaming_nat",
+      "severity": "medium",
+      "priority": 92,
+      "patterns": [
+        "Teredo is unable to qualify",
+        "Teredo.{0,40}(?:无法限定|失败|不可用|blocked|offline|disabled)",
+        "NAT.{0,20}(?:严格|Strict|不可用|Unavailable)",
+        "Server connectivity.{0,20}(?:Blocked|已阻止)",
+        "0x89235107",
+        "(?:Xbox|Xbox Live).{0,60}(?:Teredo|NAT|联机|多人|语音|已阻止|无法限定)"
+      ],
+      "title": "Xbox Teredo 隧道无法限定 / NAT 类型严格导致联机或语音受阻",
+      "cause": "Xbox Live 与部分 P2P 联机依赖 UDP 与 Teredo IPv6 隧道；普通 HTTP 系统代理不转发 UDP，且路由器对称型 NAT 或虚假 IP 劫持会导致 Teredo 无法限定。",
+      "suggestion": "1) 在代理客户端开启 TUN 模式并确认已启用 UDP 转发，或直接放行 Xbox 联机域名；2) 在路由器开启 UPnP；3) 运行只读命令核查 Teredo 状态。",
+      "commands": [
+        "netsh interface teredo show state"
+      ],
+      "action_type": "deep_scan",
+      "action_label": "去首页执行深度连通性检查",
+      "target_tab": "overview"
+    },
+    {
+      "id": "err_py_pkg_tls_proxy",
+      "kind": "error",
+      "category": "dev_toolchain",
+      "severity": "high",
+      "priority": 95,
+      "patterns": [
+        "check_hostname requires server_hostname",
+        "ProxySchemeUnsupported",
+        "CondaHTTPError",
+        "CondaSSLError",
+        "\\buv::",
+        "error sending request for url \\(?https?://(?:pypi\\.org|files\\.pythonhosted\\.org)",
+        "\\b(?:pip|conda|uv|pypi)\\b.{0,80}(?:SSLError|SSLCertVerificationError|ProxyError|ReadTimeoutError|certificate verify failed|rustls|native-tls|Retrying|代理|证书)"
+      ],
+      "title": "Python 工具链（pip / uv / conda）TLS 校验失败或 HTTPS_PROXY 协议头错误",
+      "cause": "常见三大原因：1) 将 HTTPS_PROXY 误写成 https://127.0.0.1:7890（本地代理端口绝大多数仅监听 http:// 明文隧道）；2) pip.ini / .condarc 残留死端口；3) 企业中间人根证书未被 uv/pip 信任。",
+      "suggestion": "1) 确保 HTTPS_PROXY 使用 http://127.0.0.1:<端口> 而非 https://；2) 检查 pip config list 与 ~/.condarc 是否残留死代理；3) 若在企业 SSL 审查网络下，可尝试 uv --native-tls 或正确配置 SSL_CERT_FILE。",
+      "commands": [
+        "pip config list",
+        "conda config --show proxy_servers"
+      ],
+      "action_type": "clear_dead_env",
+      "action_label": "去清理环境变量与工具死代理",
+      "target_tab": "repair"
+    },
+    {
+      "id": "err_cargo_tls_proxy",
+      "kind": "error",
+      "category": "dev_toolchain",
+      "severity": "high",
+      "priority": 92,
+      "patterns": [
+        "spurious network error",
+        "crates\\.io-index",
+        "\\[http\\].{0,40}proxy",
+        "\\bcargo\\b.{0,80}(?:schannel|curl|ssl|tls|proxy|failed to get|timeout|reset|代理|证书)"
+      ],
+      "title": "Rust Cargo 拉取 crates.io 失败或 [http].proxy 冲突",
+      "cause": "Cargo 使用 libcurl / schannel 或 ~/.cargo/config.toml 中的 [http].proxy 与 [net].git-fetch-with-cli，容易因死代理、端口错配或直连 crates.io 被重置而报错。",
+      "suggestion": "1) 检查 %USERPROFILE%\\.cargo\\config.toml 是否残留旧 [http].proxy；2) 确保代理端口存活并设 HTTP_PROXY/HTTPS_PROXY=http://127.0.0.1:<端口>；3) 国内环境可配置 sparse 索引或可信国内镜像。",
+      "commands": [
+        "cargo --version"
+      ],
+      "action_type": "snippets",
+      "action_label": "去复制终端代理环境变量命令",
+      "target_tab": "repair"
+    },
+    {
+      "id": "err_go_goproxy_tls",
+      "kind": "error",
+      "category": "dev_toolchain",
+      "severity": "high",
+      "priority": 92,
+      "patterns": [
+        "\\bproxy\\.golang\\.org\\b",
+        "\\bsum\\.golang\\.org\\b",
+        "\\bGOPROXY\\b.{0,60}(?:fail|error|timeout|x509|connectex|refused|不可达|超时|失败)",
+        "\\bgo:\\s.{0,80}(?:connectex|dial tcp|x509: certificate|EOF|proxy)"
+      ],
+      "title": "Go 模块拉取被 proxy.golang.org 阻断或 x509 证书异常",
+      "cause": "Go 默认使用直连或被阻断的 proxy.golang.org；若未设有效 GOPROXY（如 https://goproxy.cn,direct）或未走存活代理，会出现 connectex 超时或 x509 证书报错。",
+      "suggestion": "1) 可通过 go env -w GOPROXY=https://goproxy.cn,direct 改用国内镜像；2) 如需拉取私有或海外校验和库，请同时检查 HTTP_PROXY/HTTPS_PROXY 端口是否存活。",
+      "commands": [
+        "go env GOPROXY GOSUMDB"
+      ],
+      "action_type": "snippets",
+      "action_label": "去复制终端代理或检查环境变量",
+      "target_tab": "repair"
+    },
+    {
+      "id": "err_jvm_build_proxy_tls",
+      "kind": "error",
+      "category": "dev_toolchain",
+      "severity": "high",
+      "priority": 94,
+      "patterns": [
+        "PKIX path building failed",
+        "SunCertPathBuilderException",
+        "unable to find valid certification path",
+        "PluginResolutionException",
+        "org\\.gradle\\.api\\.resources\\.ResourceException",
+        "Could not GET ['\"]?https?://(?:repo\\.maven\\.apache\\.org|services\\.gradle\\.org|plugins\\.gradle\\.org|dl\\.google\\.com)",
+        "\\b(?:maven|mvn|gradle)\\b.{0,80}(?:Connection refused|407|proxy|PKIX|timeout|代理|证书)"
+      ],
+      "title": "Maven / Gradle 依赖下载失败或 JVM PKIX 证书链不可信",
+      "cause": "JVM 工具默认不读取 Windows 系统代理或系统根证书存储；常见于 gradle.properties / ~/.m2/settings.xml 残留死代理，或企业/抓包中间人 CA 未导入 JDK cacerts。",
+      "suggestion": "1) 核对 ~/.gradle/gradle.properties（systemProp.http.proxyHost/Port）与 ~/.m2/settings.xml 是否指向死端口；2) 遇 PKIX 报错可先试加 -Djavax.net.ssl.trustStoreType=WINDOWS-ROOT 或导入企业根证书至 JDK cacerts。",
+      "commands": [
+        "mvn -v",
+        "gradle --version"
+      ],
+      "action_type": "snippets",
+      "action_label": "去检查终端与构建工具代理配置",
+      "target_tab": "repair"
+    },
+    {
+      "id": "err_enterprise_pac_auth",
+      "kind": "error",
+      "category": "enterprise_network",
+      "severity": "high",
+      "priority": 93,
+      "patterns": [
+        "ERR_MANDATORY_PROXY_CONFIGURATION_FAILED",
+        "WinHttpGetProxyForUrl",
+        "407 Proxy Authentication Required",
+        "ERR_PROXY_AUTH_UNSUPPORTED",
+        "Proxy Authentication Required",
+        "(?:PAC|auto-?configuration script|自动配置脚本).{0,60}(?:failed|download|timeout|error|invalid|unreachable|失败|无法下载|超时|无效)"
+      ],
+      "title": "企业 PAC 脚本拉取失败或上游代理要求 407 身份认证",
+      "cause": "系统 AutoConfigURL 指向的企业/校园 PAC 脚本不可达或语法异常，或公司代理服务器要求 NTLM/Kerberos/Basic 407 认证而命令行工具未携带凭据。",
+      "suggestion": "1) 若是离开公司/校园后残留的失效 PAC，请在「3. 一键安全修复」清理失效 PAC 开关；2) 若在企业内网遇 407 认证，需确认是否需连接公司 VPN 或配置本地认证中继。",
+      "commands": [],
+      "action_type": "clear_orphan",
+      "action_label": "去检查并清理失效 PAC 开关",
+      "target_tab": "repair"
+    },
+    {
+      "id": "err_ssl_mitm_ca",
+      "kind": "error",
+      "category": "tls_certificate",
+      "severity": "high",
+      "priority": 92,
+      "patterns": [
+        "SELF_SIGNED_CERT_IN_CHAIN",
+        "self[- ]signed certificate in certificate chain",
+        "unable to get local issuer certificate",
+        "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
+        "SEC_ERROR_UNKNOWN_ISSUER",
+        "SSL certificate problem:\\s*self[- ]signed certificate",
+        "\\b(?:NODE_EXTRA_CA_CERTS|REQUESTS_CA_BUNDLE|SSL_CERT_FILE|CURL_CA_BUNDLE)\\b",
+        "(?:Zscaler|Fortinet|mitmproxy|Charles|Fiddler).{0,60}(?:cert|ssl|tls|ca|证书|拦截|中间人)"
+      ],
+      "title": "企业 SSL 审查 / 抓包中间人证书未被工具链信任（或 CA 环境变量失效）",
+      "cause": "网络路径中存在企业防泄密网关（Zscaler / Fortinet 等）或抓包代理（Fiddler / Charles / mitmproxy）签发的中间人证书，或者 REQUESTS_CA_BUNDLE / NODE_EXTRA_CA_CERTS 指向了失效证书文件。",
+      "suggestion": "1) 若未开启抓包软件却出现该变量，请在「3. 一键安全修复」清理失效 CA 环境变量；2) 若处于企业 SSL 审查网络，请向 IT 获取企业根证书 .pem 并配置 REQUESTS_CA_BUNDLE 与 NODE_EXTRA_CA_CERTS。",
+      "commands": [],
+      "action_type": "clear_dead_env",
+      "action_label": "去检查环境变量与 CA 冲突",
+      "target_tab": "repair"
+    },
+    {
+      "id": "sym_steam_store",
+      "kind": "symptom",
+      "category": "symptom_guide",
+      "severity": "medium",
+      "priority": 45,
+      "patterns": [
+        "steam.{0,120}(?:黑屏|打不开|118|105|102|社区|商店|市场|连不上)",
+        "(?:商店|社区|市场).{0,120}steam"
+      ],
+      "title": "Steam 商店 / 社区打不开或报 -118 / -105",
+      "cause": "Steam 商店和社区需要走稳定的代理通道；如果域名被误放进直连白名单或代理节点失效，就会黑屏/报错。",
+      "suggestion": "先确认白名单没有误伤 store.steampowered.com，并检查当前代理节点能否正常连上 Steam 商店。",
+      "commands": [],
+      "action_type": "sync_override",
+      "action_label": "去检查白名单与 Steam 路线",
+      "target_tab": "repair"
+    },
+    {
+      "id": "sym_cn_slow",
+      "kind": "symptom",
+      "category": "symptom_guide",
+      "severity": "medium",
+      "priority": 45,
+      "patterns": [
+        "(?:国内|b站|bilibili|百度|淘宝|微信|下载|更新).{0,120}(?:慢|卡|绕路|转圈|超时)",
+        "(?:开了代理|开了梯子|开加速器).{0,120}(?:变慢|卡)"
+      ],
+      "title": "开启代理后国内网站或游戏下载反而变慢",
+      "cause": "常见原因是国内域名或下载 CDN 未加入直连白名单，导致国内流量绕去海外节点转了一圈。",
+      "suggestion": "去「3. 一键安全修复」点击「一键优化系统分流白名单」，并按客户端菜单向导把直连域名同步进代理软件。",
+      "commands": [],
+      "action_type": "sync_override",
+      "action_label": "去一键优化国内直连白名单",
+      "target_tab": "repair"
+    },
+    {
+      "id": "sym_all_offline",
+      "kind": "symptom",
+      "category": "symptom_guide",
+      "severity": "critical",
+      "priority": 50,
+      "patterns": [
+        "(?:关了|退出|重启).{0,120}(?:代理|梯子|加速器).{0,120}(?:断网|上不了网|打不开)",
+        "(?:全部|所有).{0,120}(?:网页|软件).{0,120}(?:打不开|连不上|断网)"
+      ],
+      "title": "退出代理软件后全机断网或网页打不开",
+      "cause": "典型孤儿系统代理残留（ProxyEnable=1 仍指向已关闭的旧端口）或失效 PAC 脚本未清空。",
+      "suggestion": "直接去「3. 一键安全修复」点击「清理失效的残留代理开关」，若本机有其它存活端口也可一键改指。",
+      "commands": [],
+      "action_type": "clear_orphan",
+      "action_label": "去一键清理残留开关",
+      "target_tab": "repair"
+    },
+    {
+      "id": "sym_ai_ide",
+      "kind": "symptom",
+      "category": "symptom_guide",
+      "severity": "medium",
+      "priority": 45,
+      "patterns": [
+        "(?:cursor|claude|gemini|chatgpt|openai|copilot|antigravity).{0,120}(?:连不上|超时|转圈|报错|地区|不可用|失败)"
+      ],
+      "title": "海外 AI 工具 / IDE 编程助手连不上或转圈",
+      "cause": "通常因命令行/Electron 未继承系统代理、节点地区受限（403）或代理模式/环境变量端口冲突。",
+      "suggestion": "在首页切到「🤖 查海外 AI Agent」实测，或去第 3 页使用单进程沙盒启动器与环境变量清理。",
+      "commands": [],
+      "action_type": "overview",
+      "action_label": "去第 3 页配置终端/代理通道",
+      "target_tab": "repair"
+    },
+    {
+      "id": "sym_git_pip_term",
+      "kind": "symptom",
+      "category": "symptom_guide",
+      "severity": "medium",
+      "priority": 45,
+      "patterns": [
+        "(?:git|pip|npm|uv|conda|curl|终端|命令行).{0,120}(?:10054|连不上|超时|报错|失败|ssl)"
+      ],
+      "title": "浏览器正常但终端里 git / pip / npm 连不上",
+      "cause": "浏览器走 Windows 系统代理，而终端工具受环境变量 HTTP_PROXY、全局 .gitconfig/.npmrc 死端口或失效 CA 证书变量影响。",
+      "suggestion": "去「3. 一键安全修复」一键清理失效环境变量与 Git/npm 死代理，或直接复制 PowerShell/Git Bash 临时代理命令。",
+      "commands": [],
+      "action_type": "clear_dead_env",
+      "action_label": "去一键清理终端死代理",
+      "target_tab": "repair"
+    }
+  ]
+}

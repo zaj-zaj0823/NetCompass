@@ -59,12 +59,24 @@ jobs:
           pyinstaller --noconfirm --onefile --noconsole --name NetCompass `
             --icon=static/netcompass.ico `
             --hidden-import=socksio `
+            --hidden-import=certifi `
             --hidden-import=yaml `
+            --collect-data=certifi `
             --hidden-import=win32_net `
             --hidden-import=kernel_bridge `
             --hidden-import=subscription_audit `
+            --hidden-import=sub_audit_rules `
+            --hidden-import=error_kb `
+            --hidden-import=enterprise_net `
+            --hidden-import=client_adapters `
+            --hidden-import=dev_env_audit `
+            --hidden-import=net_advanced_probes `
+            --hidden-import=report_diff `
+            --hidden-import=report_export `
+            --hidden-import=i18n_cli `
             --add-data "static;static" `
             --add-data "profiles;profiles" `
+            --add-data "catalog;catalog" `
             --add-data "integrations;integrations" `
             app.py
       - name: Smoke-test packaged NetCompass.exe CLI
@@ -74,7 +86,9 @@ jobs:
           if ($v.ExitCode -ne 0) { throw "NetCompass.exe --version failed with exit code $($v.ExitCode)" }
           $l = Start-Process -FilePath ".\dist\NetCompass.exe" -ArgumentList "--list-apps" -Wait -PassThru -NoNewWindow
           if ($l.ExitCode -ne 0) { throw "NetCompass.exe --list-apps failed with exit code $($l.ExitCode)" }
-          $p = Start-Process -FilePath ".\dist\NetCompass.exe" -ArgumentList "--cli","--no-browser","--no-tray" -Wait -PassThru -NoNewWindow
+          $lp = Start-Process -FilePath ".\dist\NetCompass.exe" -ArgumentList "--list-profiles" -Wait -PassThru -NoNewWindow
+          if ($lp.ExitCode -ne 0) { throw "NetCompass.exe --list-profiles failed with exit code $($lp.ExitCode)" }
+          $p = Start-Process -FilePath ".\dist\NetCompass.exe" -ArgumentList "--cli","--lang","en","--no-browser","--no-tray" -Wait -PassThru -NoNewWindow
           if ($p.ExitCode -ne 0) { throw "NetCompass.exe smoke test failed with exit code $($p.ExitCode)" }
       - name: Package release archive and SHA256SUMS
         shell: pwsh

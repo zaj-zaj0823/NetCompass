@@ -694,6 +694,7 @@ tbody tr:nth-child(n+6) { animation-delay: 0.145s; }
 }
 .issue-item:hover { transform: translateX(2px); border-color: var(--border-hi); }
 .issue-item.critical { border-left-color: var(--bad); }
+.issue-item.info { border-left-color: var(--muted); }
 
 input, select, textarea {
   background: var(--input-bg);

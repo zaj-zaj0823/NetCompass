@@ -152,11 +152,11 @@ def normalize_loopback_controller_url(raw_addr: str) -> Optional[str]:
     if (parsed.scheme or "").lower() not in ("http", "https"):
         return None
     host = (parsed.hostname or "").lower()
-    if host not in ("127.0.0.1", "localhost", "::1", "0.0.0.0"):
+    if host not in ("127.0.0.1", "localhost", "::1", "0.0.0.0", "::"):
         return None
     if not port or not (1024 <= int(port) <= 65535):
         return None
-    safe_host = "127.0.0.1" if host == "0.0.0.0" else ("[::1]" if host == "::1" else host)
+    safe_host = "127.0.0.1" if host == "0.0.0.0" else ("[::1]" if host in ("::1", "::") else host)
     return f"{parsed.scheme.lower()}://{safe_host}:{int(port)}"
 
 
@@ -454,7 +454,7 @@ def named_pipe_http_request(
     req_lines = [
         f"{clean_method} {clean_path} HTTP/1.1",
         "Host: localhost",
-        "User-Agent: NetCompass/0.2.0",
+        "User-Agent: NetCompass/0.3.0",
         "Connection: close",
     ]
     if body:
@@ -553,14 +553,11 @@ def _extract_yaml_controllers(configs: Optional[list[dict[str, Any]]] = None) ->
         kind = str(item.get("kind") or "")
         cname = str(item.get("client") or "Clash / Mihomo")
         candidate_files = [p]
-        if kind == "clash_verge_yaml":
-            cv_runtime = p.parent / "clash-verge.yaml"
-            if cv_runtime.exists():
-                candidate_files.append(cv_runtime)
-        elif kind == "mihomo_party_yaml":
-            mp_core = p.parent / "mihomo.yaml"
-            if mp_core.exists():
-                candidate_files.append(mp_core)
+        if kind in ("clash_verge_yaml", "mihomo_party_yaml", "clash_core_yaml", "clash_nyanpasu_yaml"):
+            for sib_name in ("clash-verge.yaml", "clash-config.yaml", "mihomo.yaml", "config.yaml"):
+                sib = p.parent / sib_name
+                if sib.exists() and sib not in candidate_files:
+                    candidate_files.append(sib)
 
         for cfg_f in candidate_files:
             if cfg_f.suffix.lower() not in (".yaml", ".yml"):

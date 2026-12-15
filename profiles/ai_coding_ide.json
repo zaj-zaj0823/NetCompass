@@ -1,0 +1,95 @@
+{
+  "id": "ai_coding_ide",
+  "name": "AI 编程与全栈 IDE 分流（OpenAI / Anthropic / GitHub / HuggingFace）",
+  "description": "适用于 Cursor / VS Code / Antigravity / Python / Node 全栈开发：国内大模型与包镜像走直连，海外模型 API、GitHub 与 HuggingFace 稳定走系统代理。",
+  "required_bypass_domains": [
+    "localhost",
+    "127.*",
+    "*.local",
+    "*.cn",
+    "api.deepseek.com",
+    "pypi.tuna.tsinghua.edu.cn",
+    "registry.npmmirror.com",
+    "mirrors.aliyun.com",
+    "mirrors.tuna.tsinghua.edu.cn"
+  ],
+  "forbidden_bypass_patterns": [
+    "api.openai.com",
+    "*.openai.com",
+    "api.anthropic.com",
+    "*.anthropic.com",
+    "generativelanguage.googleapis.com",
+    "github.com",
+    "*.github.com",
+    "api.github.com",
+    "huggingface.co",
+    "*.huggingface.co",
+    "cursor.sh",
+    "*.cursor.sh"
+  ],
+  "endpoints": [
+    {
+      "id": "deepseek_api",
+      "category": "国内 AI 接口",
+      "name": "DeepSeek API",
+      "host": "api.deepseek.com",
+      "url": "https://api.deepseek.com/",
+      "expected_route": "direct",
+      "note": "国内直连延迟最低，避免绕行海外节点触发风控或高延迟"
+    },
+    {
+      "id": "npmmirror_cn",
+      "category": "国内包镜像",
+      "name": "阿里 npmmirror 镜像",
+      "host": "registry.npmmirror.com",
+      "url": "https://registry.npmmirror.com/",
+      "expected_route": "direct",
+      "note": "前端依赖高速直连，避免代理流量浪费"
+    },
+    {
+      "id": "github_api",
+      "category": "开发与 Copilot",
+      "name": "GitHub API",
+      "host": "api.github.com",
+      "url": "https://api.github.com/",
+      "expected_route": "proxy",
+      "note": "GitHub / Copilot / Actions 接口建议保留走系统代理"
+    },
+    {
+      "id": "openai_api",
+      "category": "海外 AI 接口",
+      "name": "OpenAI API 入口",
+      "host": "api.openai.com",
+      "url": "https://api.openai.com/",
+      "expected_route": "proxy",
+      "note": "海外大模型接口必须走可用系统代理"
+    },
+    {
+      "id": "anthropic_api",
+      "category": "海外 AI 接口",
+      "name": "Anthropic API 入口",
+      "host": "api.anthropic.com",
+      "url": "https://api.anthropic.com/",
+      "expected_route": "proxy",
+      "note": "Claude API 接口必须保留走系统代理"
+    },
+    {
+      "id": "huggingface_hub",
+      "category": "模型托管",
+      "name": "HuggingFace Hub",
+      "host": "huggingface.co",
+      "url": "https://huggingface.co/",
+      "expected_route": "proxy",
+      "note": "开源权重与模型元数据拉取建议走系统代理"
+    },
+    {
+      "id": "domestic_cn",
+      "category": "基础连通",
+      "name": "国内连通性基准",
+      "host": "www.baidu.com",
+      "url": "https://www.baidu.com/",
+      "expected_route": "any",
+      "note": "仅校验本地基础网络连通性"
+    }
+  ]
+}

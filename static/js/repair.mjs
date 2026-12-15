@@ -530,7 +530,15 @@ export function resolveRecommendedRepairTarget(d, preferredCode = "") {
   const fixes = (d && d.auto_fixes) || [];
   const codes = new Set(issues.map(i => i.code));
   const disc = (d && d.clients && d.clients.discovered_proxy_ports) || [];
-  const code = preferredCode || (codes.has("PROXY_PORT_MISMATCH") ? "PROXY_PORT_MISMATCH" : (fixes.length ? fixes[0].id : ""));
+  const fallbackIssueCode = (d && d.causal && d.causal.root_cause && d.causal.root_cause.code) || (issues[0] && issues[0].code) || "";
+  const rawCode = preferredCode || (codes.has("PROXY_PORT_MISMATCH") ? "PROXY_PORT_MISMATCH" : (fixes.length ? fixes[0].id : fallbackIssueCode));
+  const fixActionAlias = {
+    winhttp_reset: "ORPHAN_WINHTTP", tun_conflict: "TUN_AND_SYSPROXY_BOTH_ACTIVE", client_mode: "CLIENT_RUNTIME_MODE_MISMATCH",
+    proxy_node_check: "PROXY_NODE_UNREACHABLE", gateway_check: "MULTI_GATEWAY_CONFLICT", ipv6_check: "IPV6_BLACKHOLE_RISK",
+    watt_conflict: "WATT_TOOLKIT_CONFLICT", pac_check: "PAC_CONFIGURED", uwp_loopback_check: "UWP_LOOPBACK_BLOCKED",
+    firewall_check: "WINDOWS_FIREWALL_BLOCK_RISK", ca_env_check: "ENTERPRISE_CA_CONFLICT", mtu_check: "MTU_BLACKHOLE_RISK", udp_check: "UDP_QUIC_BLOCKED",
+  };
+  const code = fixActionAlias[rawCode] || rawCode;
 
   if (code === "PROXY_PORT_MISMATCH" || code === "repoint_proxy") {
     if (disc.length) {
@@ -646,7 +654,53 @@ export function resolveRecommendedRepairTarget(d, preferredCode = "") {
       desc: "请点击下方高亮按钮「关闭自动检测代理 (WPAD)」，可消除家庭/校园网首连卡顿。",
     };
   }
-  if (fixes.length) {
+  if (code === "snippets" || code.startsWith("snippets:")) {
+    const mode = code.includes(":") ? (code.split(":")[1] || "ps") : "ps";
+    if (mode === "git") {
+      return {
+        cardId: "cardCmdSnippets",
+        btnSelector: '#cardCmdSnippets [data-arg="gitCmdBox"]',
+        title: "复制 Git 代理配置命令",
+        desc: "已高亮定位 Git 代理配置命令，点击即可复制到剪贴板；也可切换上方多 Shell / IDE 模板。",
+      };
+    }
+    return {
+      cardId: "cardCmdSnippets",
+      btnSelector: "#btnCopyCliEnv",
+      shellMode: mode,
+      title: mode === "wsl2" ? "复制 WSL2 / 宿主机代理配置模板" : "复制终端 / IDE 代理配置模板",
+      desc: "已为你自动切到对应配置模板，点击下方高亮按钮即可一键复制（纯只读不写盘）。",
+    };
+  }
+  const readOnlyGuides = {
+    DEV_ENV_PROXY_CONFLICT: ["cardCmdSnippets", "#btnCopyCliEnv", "检测到开发工具链残留死代理（只读审计）", "不自动改写用户工具配置：可到第 1 页「只读透视」复制精确清理命令，或在下方复制统一的 Shell / IDE 代理模板。"],
+    DEV_ENV_MIRROR_CERT_CONFLICT: ["cardCmdSnippets", "#btnCopyCliEnv", "检测到开发工具镜像源或证书配置异常", "请到第 1 页「只读透视」查看对应工具配置路径与修复建议，备份后再手动调整。"],
+    dev_env_check: ["cardCmdSnippets", "#btnCopyCliEnv", "建议按只读审计命令处理开发工具代理/镜像配置", "请到第 1 页「只读透视」复制清理命令，或在下方复制统一的 Shell / IDE 代理模板。"],
+    CAPTIVE_PORTAL_DETECTED: ["cardSyncOverride", "#btnIntranetBypass", "请先在浏览器完成校园网 / 公共 Wi-Fi 网页登录", "若登录门户被代理拦截，可点击下方「校园网 / 内网一键直连」备份并放行内网网段。"],
+    VPN_TUNNEL_SPLIT_CONFLICT: ["cardSyncOverride", "#btnIntranetBypass", "检测到多网卡 VPN 隧道与代理分流冲突", "建议仅保留一个 TUN/VPN 出口，或点击下方「校园网 / 内网一键直连」为企业内网段追加直连绕过。"],
+    vpn_split_check: ["cardSyncOverride", "#btnIntranetBypass", "建议排查 VPN 隧道与代理分流冲突", "可点击下方「校园网 / 内网一键直连」补充内网绕过规则，避免内网流量误走代理。"],
+    MTU_BLACKHOLE_RISK: ["cardClashYaml", "#btnCopyClashYaml", "检测到路径 MTU 黑洞或虚拟网卡 MTU 过高", "建议在代理客户端将 TUN / 虚拟网卡 MTU 调低至 1380~1420，避免游戏或语音大包断流。"],
+    UDP_QUIC_BLOCKED: ["cardClashYaml", "#btnCopyClashYaml", "检测到 UDP / QUIC 语音或游戏实时通道受阻", "HTTP 系统代理不转发 UDP：请在代理客户端开启 TUN 模式或 UDP 转发，必要时复制下方分流片段。"],
+    UWP_LOOPBACK_BLOCKED: ["cardCmdSnippets", "#btnCopyCliEnv", "检测到 UWP / Microsoft Store 回环代理受阻", "请在代理客户端点击「UWP 回环解锁」或开启 TUN 模式，也可在第 1 页「只读透视」复制 CheckNetIsolation 命令。"],
+    WINDOWS_FIREWALL_BLOCK_RISK: ["cardCmdSnippets", "#btnCopyCliEnv", "检测到 Windows 防火墙出站/入站严格阻断策略", "请在「高级安全 Windows Defender 防火墙」核查活动配置档的出站/入站默认操作并放行代理内核。"],
+    ENTERPRISE_CA_CONFLICT: ["cardCmdSnippets", "#btnCopyCliEnv", "检测到企业审查 CA 或代理证书环境变量冲突", "请到第 1 页「只读透视」核对冲突证书变量与企业 CA 合并建议后再调整。"],
+    ORPHAN_WINHTTP: ["cardCmdSnippets", "#btnCopyDnsCmd", "检测到系统 WinHTTP 代理指向已失效端口", "WinHTTP 影响微软商店与系统更新：请以管理员运行 `netsh winhttp reset proxy`（当前卡片可复制系统网络排障命令）。"],
+    TUN_AND_SYSPROXY_BOTH_ACTIVE: ["cardClashYaml", "#btnCopyClashYaml", "检测到 TUN 虚拟网卡与系统代理同时开启", "两者并行易造成双层接管与游戏 UDP 丢包：请在代理客户端内关闭系统代理（仅保留 TUN）或关闭 TUN 后复测。"],
+    CLIENT_RUNTIME_MODE_MISMATCH: ["cardClashYaml", "#btnCopyClashYaml", "代理客户端内存运行模式非「规则 (Rule)」模式", "请切到第 5 页「内核控制台」一键切回 Rule 模式，避免国内或海外流量被全盘强制直连/代理。"],
+    PROXY_NODE_UNREACHABLE: ["cardClashYaml", "#btnCopyClashYaml", "本地代理端口存活，但上游节点无法连通目标网站", "请到第 5 页「内核控制台」测速并切换可用节点，或在首页对比其它监听端口后复测。"],
+    MULTI_GATEWAY_CONFLICT: ["cardSyncOverride", "#btnIntranetBypass", "检测到多个激活物理默认网关（Wi-Fi / 有线 / 热点并行）", "多网关并行易引发出口跳变与登录态失效：建议仅保留主上网网卡，或确认内网网段直连规则。"],
+    IPV6_BLACKHOLE_RISK: ["cardCmdSnippets", "#btnFlushDnsNow", "检测到 IPv6 黑洞风险（域名有 AAAA 解析但无 IPv6 默认网关）", "建议先刷新 DNS 缓存并检查网卡 IPv6 设置，或在代理客户端关闭故障 IPv6 出站以消除 3~5 秒卡顿。"],
+    WATT_TOOLKIT_CONFLICT: ["cardClashYaml", "#btnCopyClashYaml", "检测到 Watt Toolkit (Steam++) 与其它代理并行运行", "两者易争抢 443 端口与证书拦截：建议保留一个加速/代理工具即可，或按下方分流规则放行 Steam 直连。"],
+    PAC_CONFIGURED: ["cardClearOrphan", "#btnClearOrphan", "系统当前启用了独立 PAC 自动代理脚本", "PAC 规则优先级独立于常规端口开关；若 PAC 地址不再需要或来源不明，可在此安全备份并清理。"],
+    NETWORK_UNREACHABLE_ALL: ["cardCmdSnippets", "#btnFlushDnsNow", "直连与代理全部通道均不可达", "请先检查物理网线/Wi-Fi、系统时间校准及防火墙出站策略，也可先尝试一键刷新本机 DNS 缓存。"],
+    ENDPOINT_UNSTABLE: ["cardClashYaml", "#btnCopyClashYaml", "部分目标端点存在高延迟拥堵或偶发丢包", "可到第 5 页切换更稳定的上游节点，或使用深度测速对比直连/代理线路质量。"],
+  };
+  const hasExplicitNonFixTarget = Boolean(
+    preferredCode && (
+      code === "CLIENT_CONFIG_DRIFT" || code === "STALE_FAKE_IP_DNS" || code === "HOSTS_OVERRIDE_CONFLICT" || readOnlyGuides[code]
+    )
+  );
+  if (fixes.length && !hasExplicitNonFixTarget) {
     return {
       cardId: "repairChecklistCard",
       btnSelector: "#btnRunSelectedRepairs",
@@ -686,6 +740,10 @@ export function resolveRecommendedRepairTarget(d, preferredCode = "") {
       title: "建议核对系统 Hosts 文件历史映射",
       desc: "请点击下方高亮按钮「复制 DNS / Hosts 指引」，按注释查看 hosts 中多余的旧行。",
     };
+  }
+  if (readOnlyGuides[code]) {
+    const [cardId, btnSelector, title, desc] = readOnlyGuides[code];
+    return { cardId, btnSelector, title, desc };
   }
   if (issues.length) {
     return {
@@ -789,7 +847,7 @@ export const CLIENT_PATCH_GUIDES = {
     menuPath: "左侧「覆写 (Override)」→ 新建 YAML / JS 覆写 → 粘贴保存 → 回到「订阅」勾选启用该覆写",
     steps: "推荐用「Clash JS 覆写脚本」或「Clash 安全前置 (prepend-rules)」，应用到当前订阅后内核会自动热重载。",
     warn: "⚠️ 避坑：新建覆写后一定要在当前订阅设置里勾上该覆写才会生效；若仅改系统白名单也可去「系统代理 → 绕过列表」贴纯域名列表。",
-    openKeywords: ["mihomo"],
+    openKeywords: ["mihomo", "clash party"],
   },
   flclash: {
     name: "FlClash / CuteCloud",
@@ -815,6 +873,38 @@ export const CLIENT_PATCH_GUIDES = {
     warn: "⚠️ 避坑：sing-box 内核不识别 Clash YAML 语法，请确保使用「sing-box JSON」。",
     openKeywords: ["nekobox", "nekoray", "sing-box"],
   },
+  hiddify: {
+    name: "Hiddify",
+    defaultFmt: "singbox",
+    menuPath: "设置 (Settings) → 路由选项 (Routing Options) → 绕过列表 / 自定义路由规则 (sing-box JSON)",
+    steps: "已自动切到只读「sing-box JSON」直连片段（不自动改写客户端文件）：复制后贴入自定义路由或切到「纯域名列表」贴入绕过列表。",
+    warn: "⚠️ 只读提示：Hiddify 基于 sing-box 内核，切勿粘贴 Clash YAML；本面板仅提供可复制片段，绝不自动写入第三方配置。",
+    openKeywords: [],
+  },
+  gui_for_singbox: {
+    name: "GUI.for.SingBox / sing-box",
+    defaultFmt: "singbox",
+    menuPath: "配置 / 规则集 (Profiles / Rulesets) → 路由规则 (Route Rules) → 导入 sing-box JSON",
+    steps: "已自动切到只读「sing-box JSON」直连片段：复制后在路由规则中合并直连域与代理域即可。",
+    warn: "⚠️ 只读提示：GUI.for.SingBox 使用 JSON route.rules 语法，绝不自动改写客户端文件。",
+    openKeywords: [],
+  },
+  shadowsocks_windows: {
+    name: "Shadowsocks-Windows",
+    defaultFmt: "ss_user_rule",
+    menuPath: "托盘右键 → PAC → 编辑用户规则 (Edit User Rule / user-rule.txt)",
+    steps: "已生成只读 PAC 例外规则（@@||域名 强制直连）：复制后追加到 user-rule.txt；若开全局模式，请切到「Bypass 纯域名」同步系统白名单。",
+    warn: "⚠️ 只读提示：Shadowsocks-Windows 不支持 Clash/sing-box 规则，仅读取 user-rule.txt 或系统代理 Bypass。",
+    openKeywords: [],
+  },
+  karing: {
+    name: "Karing",
+    defaultFmt: "karing_json",
+    menuPath: "设置 (Settings) → 分流 (Diversion) → 自定义分流规则 / 绕过列表",
+    steps: "已自动切到只读「Karing 分流 JSON」直连片段：复制后在分流设置中导入或粘贴直连域名。",
+    warn: "⚠️ 只读提示：Karing 基于 sing-box 内核，本面板仅生成只读可复制片段，绝不修改客户端文件。",
+    openKeywords: [],
+  },
   other: {
     name: "其它 / 机场专版客户端",
     defaultFmt: "bypass",
@@ -837,10 +927,14 @@ export function detectClientKeyFromReport(report) {
     .map(c => String(c.client || "").toLowerCase());
   const all = [...procs, ...cfgs];
   if (all.some(s => s.includes("cutecloud") || s.includes("flclash"))) return { key: "flclash", raw: procs.find(s => s.includes("cutecloud") || s.includes("flclash")) || "FlClash / CuteCloud" };
-  if (all.some(s => s.includes("verge"))) return { key: "clash_verge", raw: procs.find(s => s.includes("verge")) || "Clash Verge Rev" };
-  if (all.some(s => s.includes("mihomo-party") || s.includes("mihomo party"))) return { key: "mihomo_party", raw: procs.find(s => s.includes("mihomo")) || "Mihomo Party" };
+  if (all.some(s => s.includes("verge") || s.includes("nyanpasu"))) return { key: "clash_verge", raw: procs.find(s => s.includes("verge") || s.includes("nyanpasu")) || "Clash Verge Rev" };
+  if (all.some(s => s.includes("mihomo-party") || s.includes("mihomo party") || s.includes("clash party") || s.includes("clash-party"))) return { key: "mihomo_party", raw: procs.find(s => s.includes("mihomo") || s.includes("party")) || "Mihomo Party / Clash Party" };
   if (all.some(s => s.includes("v2rayn"))) return { key: "v2rayn", raw: procs.find(s => s.includes("v2rayn")) || "v2rayN" };
-  if (all.some(s => s.includes("nekoray") || s.includes("nekobox"))) return { key: "nekobox", raw: procs.find(s => s.includes("neko")) || "NekoBox" };
+  if (all.some(s => s.includes("nekoray") || s.includes("nekobox"))) return { key: "nekobox", raw: procs.find(s => s.includes("neko")) || "NekoRay / NekoBox" };
+  if (all.some(s => s.includes("hiddify"))) return { key: "hiddify", raw: procs.find(s => s.includes("hiddify")) || "Hiddify" };
+  if (all.some(s => s.includes("gui.for.singbox") || s.includes("sing-box"))) return { key: "gui_for_singbox", raw: procs.find(s => s.includes("singbox") || s.includes("sing-box")) || "GUI.for.SingBox" };
+  if (all.some(s => s.includes("shadowsocks"))) return { key: "shadowsocks_windows", raw: procs.find(s => s.includes("shadowsocks")) || "Shadowsocks-Windows" };
+  if (all.some(s => s.includes("karing"))) return { key: "karing", raw: procs.find(s => s.includes("karing")) || "Karing" };
   return { key: null, raw: "" };
 }
 
@@ -884,7 +978,9 @@ export function renderPatchClientGuide() {
     : "";
   const flclashQuickFmt = key === "flclash"
     ? `<button type="button" class="small secondary" data-act="select-patch-fmt" data-arg="bypass">切到 Bypass 纯域名</button><button type="button" class="small secondary" data-act="select-patch-fmt" data-arg="clash_prepend">切到 prepend-rules</button>`
-    : "";
+    : (key === "shadowsocks_windows"
+      ? `<button type="button" class="small secondary" data-act="select-patch-fmt" data-arg="ss_user_rule">切到 user-rule.txt</button><button type="button" class="small secondary" data-act="select-patch-fmt" data-arg="bypass">切到 Bypass 纯域名</button>`
+      : (key === "karing" ? `<button type="button" class="small secondary" data-act="select-patch-fmt" data-arg="karing_json">切到 Karing 分流 JSON</button><button type="button" class="small secondary" data-act="select-patch-fmt" data-arg="bypass">切到 Bypass 纯域名</button>` : ""));
   const kwHtml = Array.isArray(g.keywords) && g.keywords.length
     ? `<div class="client-kw-grid">${g.keywords.map(k => `<span class="badge b-mono">${escapeHtml(k)}</span>`).join("")}</div>`
     : "";
@@ -1069,6 +1165,7 @@ export function goToRecommendedRepair(preferredCode = "") {
   switchTab("repair", document.querySelectorAll(".nav-btn")[2]);
   const guide = renderRepairGuideBanner(state.report, preferredCode);
   if (guide) {
+    if (guide.shellMode) selectCliShellTab(guide.shellMode);
     setTimeout(() => spotlightRepairTarget(guide.cardId, guide.btnSelector), 40);
   }
 }
@@ -1086,6 +1183,10 @@ export function selectPatchFormat(fmt) {
       box.textContent = s.singbox_json || "";
     } else if (state.patchFormat === "v2rayn") {
       box.textContent = s.v2rayn_json || "";
+    } else if (state.patchFormat === "ss_user_rule") {
+      box.textContent = s.ss_user_rule_text || s.bypass_domains_text || "";
+    } else if (state.patchFormat === "karing_json") {
+      box.textContent = s.karing_json || s.singbox_json || "";
     } else if (state.patchFormat === "bypass") {
       box.textContent = s.bypass_domains_text || "";
     } else {
@@ -1116,19 +1217,27 @@ export async function loadSnippets(proxyServer) {
 export function selectCliShellTab(mode) {
   state.cliShellMode = mode || "ps";
   const s = state.snippets || {};
+  const tplMap = (s.shell_ide_templates && s.shell_ide_templates.templates) || {};
+  const tplKeyMap = { ps: "powershell7", bash: "git_bash", wsl2: "wsl2", vscode: "vscode", jetbrains: "jetbrains", docker_desktop: "docker_desktop" };
+  const tpl = tplMap[tplKeyMap[state.cliShellMode]];
   const cliEl = document.getElementById("cliEnvBox");
+  const hintEl = document.getElementById("cliEnvHint");
   const btn = document.getElementById("btnCopyCliEnv");
   if (cliEl) {
     if (state.cliShellMode === "cmd") cliEl.textContent = s.cli_env_cmd_shell || s.cli_env_cmd || "";
+    else if (tpl && tpl.snippet) cliEl.textContent = tpl.snippet;
     else if (state.cliShellMode === "bash") cliEl.textContent = s.cli_env_bash || s.cli_env_cmd || "";
     else cliEl.textContent = s.cli_env_ps || s.cli_env_cmd || "";
+  }
+  if (hintEl) {
+    hintEl.textContent = tpl ? `只读配置模板 · 适用位置：${tpl.target}` : (state.cliShellMode === "cmd" ? "只读命令 · Windows CMD 当前窗口临时变量" : "");
   }
   document.querySelectorAll('#cardCmdSnippets [data-act="select-shell"]').forEach(b => {
     b.classList.toggle("active", b.dataset.arg === state.cliShellMode);
   });
   if (btn) {
-    const labelMap = { ps: "PowerShell", cmd: "CMD", bash: "Git Bash" };
-    btn.textContent = `复制 ${labelMap[state.cliShellMode] || "终端"} 变量命令`;
+    const labelMap = { ps: "PowerShell 7", cmd: "CMD", bash: "Git Bash", wsl2: "WSL2", vscode: "VS Code", jetbrains: "JetBrains", docker_desktop: "Docker" };
+    btn.textContent = `复制 ${labelMap[state.cliShellMode] || "终端"} 配置模板`;
     delete btn.dataset._origLabel;
   }
 }
@@ -1144,6 +1253,8 @@ export async function copyTextById(id, btnEl = null) {
       clash: "Clash 原始 YAML 规则",
       singbox: "sing-box JSON 规则",
       v2rayn: "v2rayN 路由规则 JSON",
+      ss_user_rule: "Shadowsocks user-rule.txt 规则",
+      karing_json: "Karing 分流规则 JSON",
       bypass: "纯域名绕过列表 (Bypass)",
     };
     const fmtLabel = fmtLabelMap[state.patchFormat] || "分流规则补丁";
@@ -1643,6 +1754,8 @@ export function downloadCurrentPatch() {
     clash: ["netcompass-clash-rules.yaml", "text/yaml;charset=utf-8"],
     singbox: ["netcompass-singbox-route.json", "application/json;charset=utf-8"],
     v2rayn: ["netcompass-v2rayn-rules.json", "application/json;charset=utf-8"],
+    ss_user_rule: ["netcompass-ss-user-rule.txt", "text/plain;charset=utf-8"],
+    karing_json: ["netcompass-karing-rules.json", "application/json;charset=utf-8"],
     bypass: ["netcompass-bypass-domains.txt", "text/plain;charset=utf-8"],
   };
   const [fname, mime] = metaMap[fmt] || metaMap.clash_prepend;

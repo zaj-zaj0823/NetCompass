@@ -1813,6 +1813,10 @@ class TestHttpServerV2(unittest.TestCase):
                     "inspect_clash_kernel",
                     "inspect_clash_rule_hits",
                     "audit_clash_subscription",
+                    "diff_diagnostic_reports",
+                    "inspect_dev_env_proxies",
+                    "audit_singbox_config",
+                    "explain_network_symptom",
                 ],
             )
             err_call = json.loads(mcp_lines[2]["result"]["content"][0]["text"])

@@ -65,6 +65,9 @@ from net_probe import (
     read_wininet_registry,
     run_full_diagnostics,
 )
+from i18n_cli import SUPPORTED_LANGS, format_cli_report_text, normalize_lang, safe_print
+from report_diff import diff_report_files, format_diff_text
+from report_export import EXPORT_FORMATS, export_diff_report, export_report, redact_text
 from repair import (
     add_custom_bypass_domains,
     apply_campus_intranet_bypass,
@@ -1824,66 +1827,8 @@ def create_server(
     return _AppThreadingHTTPServer((host, port), handler)
 
 
-def print_cli_report(report: dict[str, Any]) -> None:
-    w = report["wininet"]
-    layers = report["layers"]
-    c = report["clients"]
-    apps_txt = ", ".join(a["name"] for a in report.get("selected_apps", []))
-    print(f"=== NetCompass 五层网络体检报告 ({report['checked_at']}) ===")
-    print(f"已选 App: {apps_txt}")
-    print(f"总体状态: [{report['overall_status'].upper()}] {report['overall_label']}")
-    hs = report.get("health_score") or {}
-    if isinstance(hs.get("score"), int):
-        dims = hs.get("dimensions") or {}
-        print(
-            f"健康评分: {hs['score']}/100 ({hs.get('grade', '-')}) - {hs.get('verdict', '')} "
-            f"[系统{dims.get('system_stack', '-')} / 分流{dims.get('routing_accuracy', '-')} / 线路{dims.get('link_quality', '-')} / 环境{dims.get('dev_env', '-')}]"
-        )
-    disc = c.get("discovered_proxy_ports") or []
-    if disc:
-        print("自动发现本机存活代理端口: " + ", ".join(f"{x['address']}({x['hint']})" for x in disc))
-    print(
-        f"WinINet: ProxyEnable={w['proxy_enable']} | ProxyServer={w['proxy_server'] or '(空)'} "
-        f"| 端口={'存活' if w['port_alive'] else '未监听'} | 孤儿={'是' if w['orphan_proxy'] else '否'}"
-    )
-    print(
-        f"WinHTTP: {'开启 (' + layers['winhttp']['proxy_server'] + ')' if layers['winhttp']['enabled'] else '直连'} | "
-        f"环境变量代理: {len(layers['env_proxies']['vars'])}个 | "
-        f"TUN网卡: {layers['tun_adapters']['active_count']}个激活 | "
-        f"Hosts冲突: {len(layers['hosts']['conflicts'])}条"
-    )
-    print(f"运行中代理进程: {', '.join(c['active_processes']) or '无'}")
-    causal = report.get("causal") or {}
-    if causal.get("has_root_cause") and causal.get("root_cause"):
-        rc = causal["root_cause"]
-        print(f"主根因收敛: [{rc.get('layer')}] {rc.get('title')} -> {rc.get('explanation')}")
-    if report["issues"]:
-        print("\n[发现的问题]")
-        for i, issue in enumerate(report["issues"], 1):
-            print(f"  {i}. ({issue['severity']}) {issue['title']} -> {issue['detail']}")
-    if report["endpoints"]:
-        def _fmt_probe(probe: Optional[dict[str, Any]], empty_label: str) -> str:
-            if not probe:
-                return empty_label
-            if not probe.get("ok"):
-                return f"失败({probe.get('error')})"
-            stab = probe.get("stability")
-            stab_txt = f"/{stab}" if stab in ("flaky", "congested", "slow") else ""
-            if probe.get("rounds", 1) > 1:
-                return f"HTTP {probe['status_code']} (均{probe['avg_ms']}ms/抖动{probe['jitter_ms']}ms/丢包{probe['loss_pct']}%{stab_txt})"
-            return f"HTTP {probe['status_code']} ({probe['latency_ms']}ms{stab_txt})"
-
-        print("\n[多 App 分流实测]")
-        for ep in report["endpoints"]:
-            d_txt = _fmt_probe(ep.get("direct"), "无")
-            p_txt = _fmt_probe(ep.get("proxy"), "无代理")
-            flag = "OK" if ep["route_matches_expectation"] else "偏离"
-            doh = ep.get("dns", {}).get("doh")
-            doh_txt = f" | DoH={'差异' if doh.get('mismatch') else '一致'}" if doh and doh.get("checked") else ""
-            print(
-                f"  - [{ep['category']}] {ep['name']}: 期望={ep['expected_route']} 实际={ep['effective_route']} ({flag}) | "
-                f"直连={d_txt} | 代理={p_txt}{doh_txt}"
-            )
+def print_cli_report(report: dict[str, Any], *, lang: str = "zh") -> None:
+    safe_print(format_cli_report_text(report, lang=lang))
 
 
 def _is_existing_netcompass(host: str, port: int) -> bool:
@@ -1971,8 +1916,19 @@ def main() -> None:
     parser.add_argument("--profile", default=None, help="可选：指定静态规则集 ID（profiles/*.json）")
     parser.add_argument("--apps", default=None, help="配合 --cli 使用：逗号分隔指定要测的 App ID（如 steam,github_dev）")
     parser.add_argument("--list-apps", action="store_true", help="列出当前所有内置与自定义 App ID 后退出")
+    parser.add_argument("--list-profiles", action="store_true", help="列出所有可用多场景诊断配置包 ID（profiles/*.json）后退出")
     parser.add_argument("--cli", action="store_true", help="仅在终端输出只读体检报告后退出")
-    parser.add_argument("--json", action="store_true", help="配合 --cli 使用，直接输出脱敏 JSON 报告")
+    parser.add_argument("--diff", nargs=2, metavar=("BEFORE_JSON", "AFTER_JSON"), help="对比两份保存的 JSON 诊断报告并输出前后漂移分析")
+    parser.add_argument("--json", action="store_true", help="配合 --cli / --diff 使用，直接输出脱敏 JSON 报告")
+    parser.add_argument("--format", choices=list(EXPORT_FORMATS), default=None, help="配合 --cli / --diff 指定脱敏导出格式（text|markdown|sarif|json）")
+    def _cli_lang(raw_lang: str) -> str:
+        try:
+            return normalize_lang(raw_lang)
+        except ValueError as exc:
+            raise argparse.ArgumentTypeError(str(exc)) from exc
+
+    parser.add_argument("--lang", choices=list(SUPPORTED_LANGS), default="zh", type=_cli_lang, help="CLI 与导出报告语言（zh|en，默认 zh）")
+    parser.add_argument("--quiet", action="store_true", help="配合 --cli / --diff / --format 输出精简摘要")
     parser.add_argument("--exit-code", action="store_true", help="配合 --cli 使用：healthy=0, warning=1, critical=2（便于脚本/CI 判断）")
     parser.add_argument("--mcp", action="store_true", help="以只读 MCP stdio JSON-RPC 2.0 协议运行（供 AI 编程工具接入）")
     parser.add_argument("--deep", action="store_true", help="CLI 模式启用 3 轮测速抖动与 DoH DNS 对照")
@@ -1988,21 +1944,54 @@ def main() -> None:
     if args.mcp:
         sys.exit(run_mcp_stdio())
 
+    lang = normalize_lang(args.lang)
+
     if args.list_apps:
         ro_store = AppRuleStore(read_only=True)
         for item in ro_store.list_apps():
             mark = "ON " if item.get("enabled") else "OFF"
-            kind = "内置" if item.get("is_builtin") else "自定义"
-            print(f"[{mark}] {item['id']:<18} | {item['name']} ({item.get('category', '')} · {kind})")
+            kind = ("builtin" if item.get("is_builtin") else "custom") if lang == "en" else ("内置" if item.get("is_builtin") else "自定义")
+            safe_print(f"[{mark}] {item['id']:<18} | {item['name']} ({item.get('category', '')} · {kind})")
+        return
+
+    if args.list_profiles:
+        for prof in list_profiles():
+            safe_print(f"{prof['id']:<18} | {prof['name']} — {prof.get('description', '')}")
+        return
+
+    if args.json and args.format and args.format != "json":
+        safe_print(
+            "[Argument Conflict] --json and --format cannot specify different formats."
+            if lang == "en" else "[参数冲突] --json 与 --format 不能指定不同格式。",
+            file=sys.stderr,
+        )
+        sys.exit(2)
+    effective_fmt = "json" if args.json else (args.format or "text")
+
+    if args.diff:
+        try:
+            diff_res = diff_report_files(args.diff[0], args.diff[1])
+        except ValueError as exc:
+            safe_print(f"[{'Diff Failed' if lang == 'en' else '对比失败'}] {redact_text(str(exc))}", file=sys.stderr)
+            sys.exit(2)
+        if effective_fmt == "text" and not args.quiet:
+            safe_print(format_diff_text(diff_res, lang=lang))
+        else:
+            safe_print(export_diff_report(diff_res, fmt=effective_fmt, quiet=args.quiet, lang=lang))
+        if args.exit_code:
+            regs = diff_res.get("regressions") or []
+            if any(r.get("severity") == "critical" for r in regs):
+                sys.exit(2)
+            sys.exit(1 if (regs or diff_res.get("verdict") == "degraded") else 0)
         return
 
     if args.cli:
         cli_app_ids = [x.strip() for x in args.apps.split(",") if x.strip()] if args.apps else None
         rep = run_full_diagnostics(profile_id=args.profile, app_ids=cli_app_ids, deep=args.deep)
-        if args.json:
-            print(json.dumps(sanitize_payload(rep), ensure_ascii=False, indent=2))
+        if effective_fmt == "text" and not args.quiet:
+            print_cli_report(rep, lang=lang)
         else:
-            print_cli_report(rep)
+            safe_print(export_report(rep, fmt=effective_fmt, quiet=args.quiet, lang=lang))
         if args.exit_code:
             code_map = {"healthy": 0, "warning": 1, "critical": 2}
             sys.exit(code_map.get(str(rep.get("overall_status") or ""), 1))

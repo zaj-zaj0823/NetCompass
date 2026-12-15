@@ -479,14 +479,14 @@ export function renderIntegrationsPanel(data) {
     clientGrid.innerHTML = (data.clients || []).map(c => {
       const inst = installMap[c.key];
       const statusBadge = c.detected
-        ? `<span class="badge b-ok">✓ 本机已检测到</span>`
-        : `<span class="badge b-mono">未检测到安装</span>`;
+        ? `<span class="badge b-ok" style="flex-shrink:0; white-space:nowrap;">✓ 本机已检测到</span>`
+        : `<span class="badge b-mono" style="flex-shrink:0; white-space:nowrap;">未检测到安装</span>`;
       const installBtn = inst
         ? `<button type="button" class="small" data-act="install-client-override" data-arg="${escapeHtml(c.key)}">⚡ ${inst.exists ? "更新" : "一键写入"}覆写脚本到客户端目录</button>`
         : "";
       return `
         <div class="card integration-client-card">
-          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px;">
+          <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px; margin-bottom:6px;">
             <strong>${escapeHtml(c.name)} <span class="muted" style="font-weight:400;">(${escapeHtml(c.stars || "")})</span></strong>
             ${statusBadge}
           </div>
@@ -534,7 +534,7 @@ export async function runSubscriptionAudit() {
   const out = document.getElementById("subAuditResult");
   const yaml_text = (ta && ta.value || "").trim();
   if (!yaml_text) {
-    toast("请先粘贴或拖入一份 Clash / Mihomo 订阅 YAML 文件", "warn");
+    toast("请先粘贴或拖入 Clash / Mihomo YAML 或 sing-box JSON 配置文件", "warn");
     return;
   }
   if (out) out.innerHTML = `<span class="scan-skeleton" style="width:260px;"></span>`;
@@ -543,24 +543,33 @@ export async function runSubscriptionAudit() {
       method: "POST",
       body: JSON.stringify({ yaml_text }),
     });
+    const isSingbox = r.format === "sing-box";
     const s = r.summary || {};
     const scoreCls = r.score >= 85 ? "b-ok" : (r.score >= 60 ? "b-warn" : "b-bad");
-    const issHtml = (r.issues || []).length
-      ? r.issues.map(i => `
-          <div class="issue-item ${i.severity === "critical" ? "critical" : "warning"}" style="margin-top:8px;">
+    const issues = Array.isArray(r.issues) ? r.issues : [];
+    const hasWarnOrCrit = issues.some(i => i.severity === "critical" || i.severity === "warning");
+    const issHtml = issues.length
+      ? issues.map(i => {
+          const sevCls = i.severity === "critical" ? "critical" : (i.severity === "info" ? "info" : "warning");
+          return `
+          <div class="issue-item ${sevCls}" style="margin-top:8px;">
             <div style="min-width:0; flex:1;">
               <strong>${escapeHtml(i.title)}</strong>
               <div class="muted" style="margin-top:2px;">${escapeHtml(i.detail)}</div>
               <div style="margin-top:4px; font-size:12px;">💡 建议：${escapeHtml(i.fix)}</div>
             </div>
           </div>
-        `).join("")
-      : `<div class="issue-item" style="border-left-color:var(--ok); margin-top:8px;"><div><strong>✅ 未检出高危配置陷阱</strong><div class="muted">该订阅结构完整，可直接配合上方 override.js 使用。</div></div></div>`;
+        `;
+        }).join("")
+      : `<div class="issue-item" style="border-left-color:var(--ok); margin-top:8px;"><div><strong>✅ 未检出高危配置陷阱</strong><div class="muted">${isSingbox ? "该 sing-box JSON 配置结构完整，可直接配合「3. 一键安全修复」中的 sing-box 分流规则片段使用。" : "该订阅结构完整，可直接配合上方 override.js 使用。"}</div></div></div>`;
 
     if (out) {
+      const fmtBadge = `<span class="badge b-mono">${isSingbox ? "sing-box JSON" : "Clash YAML"}</span>`;
+      const patchTitle = isSingbox ? "推荐 sing-box 修复补丁 JSON" : "推荐 Merge 修复补丁 YAML";
       out.innerHTML = `
         <div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-bottom:6px;">
-          <span class="badge ${scoreCls}">离线订阅健康分: ${escapeHtml(String(r.score))}/100</span>
+          <span class="badge ${scoreCls}">离线配置健康分: ${escapeHtml(String(r.score))}/100</span>
+          ${fmtBadge}
           <span class="badge b-mono">节点: ${s.proxy_count || 0}</span>
           <span class="badge b-mono">策略组: ${s.group_count || 0}</span>
           <span class="badge b-mono">规则: ${s.rule_count || 0}</span>
@@ -571,7 +580,7 @@ export async function runSubscriptionAudit() {
         ${issHtml}
         <div style="margin-top:10px;">
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
-            <strong style="font-size:12.5px;">推荐 Merge 修复补丁 YAML</strong>
+            <strong style="font-size:12.5px;">${patchTitle}</strong>
             <button type="button" class="small secondary" data-act="copy-id" data-arg="subAuditPatchPre">复制修复补丁</button>
           </div>
           <pre id="subAuditPatchPre" class="code-box" style="max-height:180px;">${escapeHtml(r.merge_patch_yaml || "")}</pre>
@@ -579,9 +588,9 @@ export async function runSubscriptionAudit() {
       `;
       replayReveal(out);
     }
-    toast(r.message, r.issues && r.issues.length ? "warn" : "ok");
+    toast(r.message, hasWarnOrCrit ? "warn" : "ok");
   } catch (e) {
-    if (out) out.innerHTML = `<div class="issue-item critical"><div><strong>订阅解析失败</strong><div class="muted">${escapeHtml(e.message)}</div></div></div>`;
+    if (out) out.innerHTML = `<div class="issue-item critical"><div><strong>配置解析失败</strong><div class="muted">${escapeHtml(e.message)}</div></div></div>`;
     toast(e.message, "bad");
   }
 }

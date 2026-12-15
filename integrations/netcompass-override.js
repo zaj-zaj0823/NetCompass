@@ -69,6 +69,7 @@ function main(config, profileName) {
   const proxyGroup = _pickPrimaryProxyGroup(config);
   const directRules = [
     "DOMAIN-SUFFIX,edu.cn,DIRECT",
+    "DOMAIN,api.steampowered.com,DIRECT",
     "DOMAIN-SUFFIX,bilibili.com,DIRECT",
     "DOMAIN-SUFFIX,bilivideo.com,DIRECT",
     "DOMAIN-SUFFIX,qq.com,DIRECT",
@@ -80,7 +81,6 @@ function main(config, profileName) {
   ];
   const proxyRules = proxyGroup
     ? [
-        `DOMAIN,api.steampowered.com,${proxyGroup}`,
         `DOMAIN,store.steampowered.com,${proxyGroup}`,
         `DOMAIN,steamcommunity.com,${proxyGroup}`,
         `DOMAIN,github.com,${proxyGroup}`,

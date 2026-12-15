@@ -758,25 +758,14 @@ export async function runScreenshotDiagnosis() {
     }
     renderAutoFixButton(res.auto_fixes);
     if (res.local_matches && res.local_matches.length && visionMatchesBox) {
-      const actionMap = {
-        clear_orphan: "ORPHAN_PROXY",
-        sync_override: "MISSING_BYPASS",
-        snippets: "DEAD_ENV_PROXY",
-        clear_dead_env: "DEAD_ENV_PROXY",
-      };
       visionMatchesBox.innerHTML = res.local_matches.map(m => {
-        const actAttr = m.action_type === "deep_scan"
-          ? 'data-act="deep-scan-overview"'
-          : (m.target_tab === "ai"
-            ? `data-act="open-ai-err" data-arg="${escapeHtml(encodeURIComponent(m.title || ""))}"`
-            : (m.target_tab === "repair"
-              ? `data-act="go-repair" data-arg="${escapeHtml(actionMap[m.action_type] || "")}"`
-              : `data-act="switch-tab" data-arg="${escapeHtml(m.target_tab || "repair")}"`));
+        const actAttr = _buildErrorMatchActionAttr(m, true);
         return `
           <div class="issue-item">
-            <div>
+            <div style="min-width:0; flex:1;">
               <strong>从截图中识别出常见错误：${escapeHtml(m.title)}</strong>
               <div class="muted">${escapeHtml(m.suggestion)}</div>
+              ${_renderErrorCommandsHtml(m.commands)}
             </div>
             <button type="button" class="small" ${actAttr}>${escapeHtml(m.action_label)}</button>
           </div>
@@ -824,6 +813,38 @@ export async function runScreenshotDiagnosis() {
   }
 }
 
+function _buildErrorMatchActionAttr(m, fromVision = false) {
+  if (m.action_type === "deep_scan") {
+    return fromVision ? 'data-act="deep-scan-overview"' : 'data-act="run-scan" data-arg="1"';
+  }
+  if (m.target_tab === "ai") {
+    return `data-act="open-ai-err" data-arg="${escapeHtml(encodeURIComponent(m.title || ""))}"`;
+  }
+  if (m.target_tab === "repair") {
+    const actionMap = {
+      clear_orphan: "ORPHAN_PROXY",
+      sync_override: "MISSING_BYPASS",
+      clear_dead_env: "DEAD_ENV_PROXY",
+      clear_dev_tool: "DEAD_DEV_TOOL_PROXY",
+      clear_ca_env: "CA_ENV_CONFLICT",
+    };
+    let repairArg = actionMap[m.action_type] || "";
+    if (m.action_type === "snippets") {
+      repairArg = m.id === "err_wsl2_docker_proxy" ? "snippets:wsl2" : (m.id === "err_git_reset_or_port443" ? "snippets:git" : "snippets:ps");
+    } else if (m.id === "sym_ai_ide") {
+      repairArg = "snippets:vscode";
+    }
+    return `data-act="go-repair" data-arg="${escapeHtml(repairArg)}"`;
+  }
+  return `data-act="switch-tab" data-arg="${escapeHtml(m.target_tab || (fromVision ? "repair" : "overview"))}"`;
+}
+
+function _renderErrorCommandsHtml(commands) {
+  const cmds = Array.isArray(commands) ? commands.filter(Boolean).slice(0, 3) : [];
+  if (!cmds.length) return "";
+  return `<div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-top:4px;"><span class="muted" style="font-size:11.5px;">只读排查命令：</span>${cmds.map(c => `<button type="button" class="pill" data-act="copy-raw-arg" data-arg="${escapeHtml(c)}" title="点击复制只读排查命令"><code>${escapeHtml(c)}</code> 📋</button>`).join("")}</div>`;
+}
+
 export async function runErrorMatch() {
   const txt = document.getElementById("errMatcherInput").value.trim();
   const box = document.getElementById("errMatcherResult");
@@ -840,13 +861,13 @@ export async function runErrorMatch() {
     const parts = [];
     if (res.context_diagnosis) {
       const ctx = res.context_diagnosis;
-      let ctxBtn = `<button type="button" class="small" data-act="go-repair" data-arg="${escapeHtml(ctx.action_arg || "")}">${escapeHtml(ctx.action_label || "去处理 →")}</button>`;
+      let ctxBtn = `<button type="button" class="small" data-act="go-repair" data-arg="${escapeHtml(ctx.action_arg || ctx.action_type || "")}">${escapeHtml(ctx.action_label || "去处理 →")}</button>`;
       if (ctx.action_type === "repoint_proxy" && ctx.action_arg) {
         ctxBtn = `<button type="button" class="small" data-act="repoint-proxy" data-arg="${escapeHtml(ctx.action_arg)}">${escapeHtml(ctx.action_label)}</button>`;
       } else if (ctx.action_type === "deep_scan") {
         ctxBtn = `<button type="button" class="small" data-act="run-scan" data-arg="1">${escapeHtml(ctx.action_label)}</button>`;
-      } else if (ctx.target_tab === "apps") {
-        ctxBtn = `<button type="button" class="small" data-act="switch-tab" data-arg="apps">${escapeHtml(ctx.action_label)}</button>`;
+      } else if (ctx.target_tab && ctx.target_tab !== "repair") {
+        ctxBtn = `<button type="button" class="small" data-act="switch-tab" data-arg="${escapeHtml(ctx.target_tab)}">${escapeHtml(ctx.action_label)}</button>`;
       }
       parts.push(`
         <div class="issue-item" style="border-left-color:var(--ok); border-width:1.5px; border-left-width:4px;">
@@ -860,25 +881,14 @@ export async function runErrorMatch() {
       `);
     }
     for (const m of (res.matches || [])) {
-      const actionMap = {
-        clear_orphan: "ORPHAN_PROXY",
-        sync_override: "MISSING_BYPASS",
-        snippets: "DEAD_ENV_PROXY",
-        clear_dead_env: "DEAD_ENV_PROXY",
-      };
-      const actAttr = m.action_type === "deep_scan"
-        ? 'data-act="run-scan" data-arg="1"'
-        : (m.target_tab === "ai"
-          ? `data-act="open-ai-err" data-arg="${escapeHtml(encodeURIComponent(m.title || ""))}"`
-          : (m.target_tab === "repair"
-            ? `data-act="go-repair" data-arg="${escapeHtml(actionMap[m.action_type] || "")}"`
-            : `data-act="switch-tab" data-arg="${escapeHtml(m.target_tab || "overview")}"`));
+      const actAttr = _buildErrorMatchActionAttr(m, false);
       parts.push(`
         <div class="issue-item">
-          <div>
+          <div style="min-width:0; flex:1;">
             <strong>命中：${escapeHtml(m.title)}</strong>
             <div class="muted">${escapeHtml(m.cause)}</div>
             <div class="muted" style="margin-top:2px;">建议：${escapeHtml(m.suggestion)}</div>
+            ${_renderErrorCommandsHtml(m.commands)}
           </div>
           <button type="button" class="small" ${actAttr}>${escapeHtml(m.action_label)}</button>
         </div>

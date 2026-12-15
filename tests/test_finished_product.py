@@ -611,6 +611,14 @@ class TestFinishedProductV02(unittest.TestCase):
         })
         self.assertLessEqual(s_all_down["score"], 20)
 
+        s_captive = compute_health_score({
+            "issues": [{"code": "CAPTIVE_PORTAL_DETECTED", "severity": "critical", "title": "校园网认证门户"}],
+            "endpoints": [],
+        })
+        self.assertLessEqual(s_captive["score"], 62)
+        self.assertLessEqual(s_captive["dimensions"]["system_stack"], 50)
+        self.assertLessEqual(s_captive["dimensions"]["link_quality"], 60)
+
         # 上下文自然语言症状诊断
         ctx_res = match_error_text(
             "Steam 商店黑屏打不开",
@@ -1092,6 +1100,15 @@ class TestFinishedProductV02(unittest.TestCase):
         self.assertEqual(base_ok, "https://api.openai.com/v1")
         with self.assertRaises(ValueError):
             ai_doctor.validate_ai_base_url("https://169.254.169.254/v1", skip_dns_check=True)
+
+        # 9. shared_ssl_context 合并加载系统根证书与 certifi CA 链并维持单例
+        import certifi
+        import config as _cfg
+
+        ctx1 = _cfg.shared_ssl_context()
+        ctx2 = _cfg.shared_ssl_context()
+        self.assertIs(ctx1, ctx2)
+        self.assertGreaterEqual(ctx1.cert_store_stats().get("x509_ca", 0), len(certifi.contents().split("-----BEGIN CERTIFICATE-----")) - 1)
 
 
 if __name__ == "__main__":

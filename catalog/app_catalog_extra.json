@@ -1,0 +1,242 @@
+{
+  "version": "1.0",
+  "description": "NetCompass 高频 Windows 应用识别扩展数据表（外置只读目录，不放入 profiles/）。",
+  "alias_extensions": {
+    "cursor": ["cursor editor", "cursor setup"],
+    "windsurf": ["windsurf next", "windsurf ide", "windsurf editor"],
+    "vscode": ["code insiders", "code - insiders", "visual studio code insiders", "vscode insiders", "codium", "vscodium"],
+    "jetbrains": [
+      "idea64",
+      "pycharm64",
+      "webstorm64",
+      "goland64",
+      "clion64",
+      "rider64",
+      "datagrip",
+      "datagrip64",
+      "phpstorm",
+      "phpstorm64",
+      "rustrover",
+      "rustrover64",
+      "jetbrains-toolbox",
+      "toolbox"
+    ],
+    "docker": ["dockerhub", "docker hub", "com.docker.backend", "rancher desktop", "orbstack", "dockerd"],
+    "python_pip": ["pypi", "pip3", "poetry", "pdm", "conda", "miniconda3", "anaconda3"],
+    "nodejs_npm": ["bun", "nvm", "fnm", "corepack", "npmmirror"],
+    "lmstudio_hf": ["hf", "hf-hub", "huggingface-cli", "huggingface hub", "hugging face hub", "anythingllm", "jan"],
+    "telegram": ["unigram", "kotatogram", "ayugram", "tg desktop"],
+    "notion": ["notion calendar", "notion mail", "notion desktop"],
+    "figma": ["figma agent", "figmaagent", "figma desktop"],
+    "riot": [
+      "riotclientservices",
+      "riotclientux",
+      "leagueclient",
+      "leagueclientux",
+      "lol",
+      "英雄联盟",
+      "无畏契约",
+      "瓦罗兰特",
+      "云顶之弈",
+      "tft"
+    ],
+    "battlenet": ["battle.net launcher", "battlenet launcher", "overwatch", "hearthstone", "diablo", "wow"],
+    "ubisoft_connect": ["upc", "ubisoftconnect", "ubisoft game launcher"],
+    "epic_games": ["epicgameslauncher", "epicwebhelper", "epic launcher"],
+    "steam_client": ["steamwebhelper", "steamservice", "steamvr"]
+  },
+  "extra_apps": [
+    {
+      "catalog_id": "xbox_msstore",
+      "name": "Xbox / Microsoft Store (微软商店)",
+      "category": "游戏平台",
+      "aliases": [
+        "xbox",
+        "xbox app",
+        "xboxapp",
+        "xboxpcapp",
+        "xbox game bar",
+        "gamebar",
+        "gamingservices",
+        "microsoft store",
+        "ms store",
+        "msstore",
+        "winstore",
+        "winstore.app",
+        "微软商店",
+        "应用商店"
+      ],
+      "description": "Xbox PC 客户端与微软商店账号登录、目录加载异常时建议走代理并核查 UWP 回环豁免。",
+      "required_bypass": [],
+      "forbidden_bypass": [
+        "login.live.com",
+        "*.xboxlive.com",
+        "www.xbox.com",
+        "displaycatalog.mp.microsoft.com"
+      ],
+      "endpoints": [
+        {
+          "name": "Xbox 主站与认证",
+          "url": "https://www.xbox.com/",
+          "expected_route": "proxy"
+        },
+        {
+          "name": "Microsoft Store 目录服务",
+          "url": "https://displaycatalog.mp.microsoft.com/",
+          "expected_route": "proxy"
+        }
+      ]
+    },
+    {
+      "catalog_id": "ea_app",
+      "name": "EA App / Origin",
+      "category": "游戏平台",
+      "aliases": [
+        "ea",
+        "ea app",
+        "eadesktop",
+        "ea desktop",
+        "origin",
+        "electronic arts"
+      ],
+      "description": "EA App 登录认证、好友系统与游戏库同步通常需要稳定的海外代理支持。",
+      "required_bypass": [],
+      "forbidden_bypass": [
+        "www.ea.com",
+        "accounts.ea.com",
+        "signin.ea.com"
+      ],
+      "endpoints": [
+        {
+          "name": "EA 官网与认证入口",
+          "url": "https://www.ea.com/",
+          "expected_route": "proxy"
+        }
+      ]
+    },
+    {
+      "catalog_id": "wsl2",
+      "name": "WSL2 (Windows Linux 子系统)",
+      "category": "开发工具",
+      "aliases": [
+        "wsl",
+        "wsl2",
+        "wslg",
+        "ubuntu",
+        "debian",
+        "kali-linux",
+        "windows subsystem for linux"
+      ],
+      "description": "WSL2 建议在 .wslconfig 启用 mirrored/autoProxy，并在代理客户端开启 Allow LAN 且保留国内镜像直连。",
+      "required_bypass": [
+        "localhost",
+        "127.0.0.1",
+        "mirrors.tuna.tsinghua.edu.cn",
+        "mirrors.ustc.edu.cn"
+      ],
+      "forbidden_bypass": [
+        "github.com",
+        "archive.ubuntu.com",
+        "registry.npmjs.org"
+      ],
+      "endpoints": [
+        {
+          "name": "GitHub (WSL 拉取基准)",
+          "url": "https://github.com/",
+          "expected_route": "proxy"
+        },
+        {
+          "name": "清华开源镜像站",
+          "url": "https://mirrors.tuna.tsinghua.edu.cn/",
+          "expected_route": "direct"
+        }
+      ]
+    },
+    {
+      "catalog_id": "rust_cargo",
+      "name": "Rust / Cargo / crates.io",
+      "category": "开发工具",
+      "aliases": [
+        "rust",
+        "cargo",
+        "rustup",
+        "crates.io"
+      ],
+      "description": "crates.io 与 rustup 工具链更新建议走代理，国内 rsproxy/清华镜像保持直连。",
+      "required_bypass": [
+        "rsproxy.cn",
+        "mirrors.tuna.tsinghua.edu.cn"
+      ],
+      "forbidden_bypass": [
+        "crates.io",
+        "static.crates.io",
+        "static.rust-lang.org"
+      ],
+      "endpoints": [
+        {
+          "name": "crates.io 官方源",
+          "url": "https://crates.io/",
+          "expected_route": "proxy"
+        }
+      ]
+    },
+    {
+      "catalog_id": "golang_goproxy",
+      "name": "Go / GOPROXY",
+      "category": "开发工具",
+      "aliases": [
+        "go",
+        "golang",
+        "goproxy",
+        "gopls"
+      ],
+      "description": "Go 官方模块代理 proxy.golang.org 需走代理，国内推荐使用 goproxy.cn 直连。",
+      "required_bypass": [
+        "goproxy.cn",
+        "*.goproxy.cn"
+      ],
+      "forbidden_bypass": [
+        "proxy.golang.org",
+        "sum.golang.org"
+      ],
+      "endpoints": [
+        {
+          "name": "Go 官方模块代理",
+          "url": "https://proxy.golang.org/",
+          "expected_route": "proxy"
+        },
+        {
+          "name": "七牛云 goproxy.cn",
+          "url": "https://goproxy.cn/",
+          "expected_route": "direct"
+        }
+      ]
+    },
+    {
+      "catalog_id": "maven_central",
+      "name": "Maven / Java 构建工具",
+      "category": "开发工具",
+      "aliases": [
+        "maven",
+        "mvn",
+        "mvnw",
+        "maven central"
+      ],
+      "description": "Maven Central 官方中央仓建议走代理，阿里云 Maven 镜像保持直连。",
+      "required_bypass": [
+        "maven.aliyun.com"
+      ],
+      "forbidden_bypass": [
+        "repo.maven.apache.org",
+        "repo1.maven.org"
+      ],
+      "endpoints": [
+        {
+          "name": "Maven Central",
+          "url": "https://repo1.maven.org/maven2/",
+          "expected_route": "proxy"
+        }
+      ]
+    }
+  ]
+}

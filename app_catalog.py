@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import ipaddress
+import json
 import ntpath
 import posixpath
 import re
+import sys
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
@@ -570,9 +573,9 @@ def _guess_category(clean_name: str) -> str:
     low = clean_name.lower()
     if any(k in low for k in ("claude", "cursor", "gemini", "gpt", "copilot", "ai", "agent", "llm")):
         return "AI 工具"
-    if any(k in low for k in ("git", "code", "studio", "docker", "python", "node", "jdk", "dev", "terminal")):
+    if any(k in low for k in ("git", "code", "studio", "docker", "python", "node", "jdk", "dev", "terminal", "wsl", "jetbrains", "cargo", "conda", "pip", "npm", "maven")):
         return "开发工具"
-    if any(k in low for k in ("steam", "epic", "game", "launcher", "战网", "游戏", "valorant", "riot")):
+    if any(k in low for k in ("steam", "epic", "game", "launcher", "战网", "游戏", "valorant", "riot", "xbox", "ubisoft")):
         return "游戏平台"
     if any(k in low for k in ("微信", "wechat", "qq", "bilibili", "b站", "飞书", "钉钉")):
         return "国内直连基准"
@@ -606,6 +609,48 @@ def _build_catalog_alias_index() -> list[tuple[dict[str, Any], list[tuple[str, s
     return idx
 
 
+def _resolve_extra_catalog_path() -> Path:
+    bundle_root = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
+    cand = bundle_root / "catalog" / "app_catalog_extra.json"
+    return cand if cand.exists() else Path(__file__).resolve().parent / "catalog" / "app_catalog_extra.json"
+
+
+def _load_extra_catalog(extra_path: Path | None = None) -> None:
+    path = extra_path or _resolve_extra_catalog_path()
+    if not path.exists():
+        return
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return
+    if not isinstance(payload, dict):
+        return
+    by_id = {item["catalog_id"]: item for item in APP_RECOGNITION_CATALOG if "catalog_id" in item}
+    alias_ext = payload.get("alias_extensions")
+    if isinstance(alias_ext, dict):
+        for cid, extra_aliases in alias_ext.items():
+            target = by_id.get(cid)
+            if target is None or not isinstance(extra_aliases, list):
+                continue
+            existing = {str(a).strip().lower() for a in target.get("aliases", [])}
+            for raw_a in extra_aliases:
+                alias = str(raw_a).strip()
+                if alias and alias.lower() not in existing:
+                    target["aliases"].append(alias)
+                    existing.add(alias.lower())
+    extra_apps = payload.get("extra_apps")
+    if isinstance(extra_apps, list):
+        for entry in extra_apps:
+            if not isinstance(entry, dict):
+                continue
+            cid = str(entry.get("catalog_id") or "").strip()
+            if not cid or cid in by_id or not entry.get("aliases") or not entry.get("endpoints"):
+                continue
+            APP_RECOGNITION_CATALOG.append(entry)
+            by_id[cid] = entry
+
+
+_load_extra_catalog()
 _CATALOG_ALIAS_INDEX = _build_catalog_alias_index()
 
 

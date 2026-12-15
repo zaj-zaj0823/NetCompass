@@ -1,0 +1,77 @@
+{
+  "id": "campus_edu",
+  "name": "校园网与科研学术分流（内网/国内镜像直连 + 学术资源体检）",
+  "description": "适用于高校校园网与实验室 Windows 环境：保障内网、教务认证、知网与清华/中科大镜像直连不走代理，同时核验 arXiv 与 GitHub 代理连通性。",
+  "required_bypass_domains": [
+    "localhost",
+    "127.*",
+    "*.local",
+    "*.lan",
+    "10.*",
+    "172.16.*",
+    "192.168.*",
+    "*.edu.cn",
+    "*.cn",
+    "pypi.tuna.tsinghua.edu.cn",
+    "mirrors.ustc.edu.cn",
+    "mirrors.aliyun.com",
+    "cnki.net",
+    "*.cnki.net"
+  ],
+  "forbidden_bypass_patterns": [
+    "scholar.google.com",
+    "*.google.com",
+    "arxiv.org",
+    "github.com",
+    "*.github.com",
+    "huggingface.co",
+    "*.huggingface.co"
+  ],
+  "endpoints": [
+    {
+      "id": "tsinghua_mirror",
+      "category": "国内学术镜像",
+      "name": "清华 PyPI 镜像",
+      "host": "pypi.tuna.tsinghua.edu.cn",
+      "url": "https://pypi.tuna.tsinghua.edu.cn/simple/",
+      "expected_route": "direct",
+      "note": "校园网内直连镜像站速度最快且不消耗代理流量"
+    },
+    {
+      "id": "ustc_mirror",
+      "category": "国内学术镜像",
+      "name": "中科大开源镜像",
+      "host": "mirrors.ustc.edu.cn",
+      "url": "https://mirrors.ustc.edu.cn/",
+      "expected_route": "direct",
+      "note": "教育网直连高速源，建议保留在直连白名单内"
+    },
+    {
+      "id": "arxiv_org",
+      "category": "海外科研文献",
+      "name": "arXiv 论文库",
+      "host": "arxiv.org",
+      "url": "https://arxiv.org/",
+      "expected_route": "proxy",
+      "note": "保障论文检索与 PDF 下载稳定，建议保留走系统代理"
+    },
+    {
+      "id": "github_main",
+      "category": "科研代码仓库",
+      "name": "GitHub 主站",
+      "host": "github.com",
+      "url": "https://github.com/",
+      "expected_route": "proxy",
+      "note": "保障科研代码仓库拉取与依赖克隆稳定"
+    },
+    {
+      "id": "domestic_cn",
+      "category": "基础连通",
+      "name": "国内连通性基准",
+      "host": "www.baidu.com",
+      "url": "https://www.baidu.com/",
+      "expected_route": "any",
+      "note": "校验校园网是否已完成 Web 认证且外网基础通畅"
+    }
+  ]
+}

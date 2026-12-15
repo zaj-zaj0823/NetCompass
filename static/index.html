@@ -35,7 +35,7 @@
       </div>
       <div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-bottom:6px;">
         <span class="badge b-mono" id="sidePortBadge" style="cursor:pointer;" data-act="switch-tab" data-arg="repair">网站端口: --</span>
-        <span class="badge b-mono" id="sideVersionBadge">v0.2.1</span>
+        <span class="badge b-mono" id="sideVersionBadge">v0.3.0</span>
       </div>
       <div>只看不乱改 · 改前必备份</div>
       <div>个人 Key 绝不存硬盘</div>
@@ -416,12 +416,18 @@
           </div>
         </div>
         <div class="card" id="cardCmdSnippets">
-          <strong>4. 一键生成 Git / 终端 / DNS 常用命令 &amp; 安全刷新缓存</strong>
+          <strong>4. 一键生成 Git / 多 Shell / IDE 代理模板 &amp; 安全刷新缓存</strong>
           <div class="preset-pills" style="margin:8px 0 4px;">
-            <button type="button" class="pill active" data-act="select-shell" data-arg="ps">PowerShell</button>
+            <button type="button" class="pill active" data-act="select-shell" data-arg="ps">PowerShell 7</button>
             <button type="button" class="pill" data-act="select-shell" data-arg="cmd">CMD</button>
             <button type="button" class="pill" data-act="select-shell" data-arg="bash">Git Bash</button>
+            <button type="button" class="pill" data-act="select-shell" data-arg="wsl2">WSL2</button>
+            <button type="button" class="pill" data-act="select-shell" data-arg="vscode">VS Code</button>
+            <button type="button" class="pill" data-act="select-shell" data-arg="jetbrains">JetBrains</button>
+            <button type="button" class="pill" data-act="select-shell" data-arg="docker_desktop">Docker</button>
           </div>
+          <div id="cliEnvHint" class="muted" style="font-size:12px; margin:4px 0;"></div>
+          <div id="cliEnvBox" class="code-box" style="margin:0 0 8px; max-height:165px;">加载中...</div>
           <div id="gitCmdBox" class="code-box" style="margin:6px 0 8px;">加载中...</div>
           <div class="btn-group">
             <button type="button" class="small secondary" data-act="copy-id" data-arg="gitCmdBox">复制 Git 代理配置命令</button>
@@ -429,7 +435,6 @@
             <button type="button" id="btnFlushDnsNow" class="small" data-act="flush-dns">🔄 一键刷新本机 DNS 缓存</button>
             <button type="button" id="btnCopyDnsCmd" class="small secondary" data-act="copy-id" data-arg="dnsCmdBox">复制 DNS / Hosts 指引</button>
           </div>
-          <div id="cliEnvBox" style="display:none;"></div>
           <div id="dnsCmdBox" style="display:none;"></div>
         </div>
       </div>
@@ -458,6 +463,10 @@
               <button type="button" class="pill" data-act="select-patch-client" data-arg="flclash">FlClash / CuteCloud</button>
               <button type="button" class="pill" data-act="select-patch-client" data-arg="v2rayn">v2rayN</button>
               <button type="button" class="pill" data-act="select-patch-client" data-arg="nekobox">NekoBox / sing-box</button>
+              <button type="button" class="pill" data-act="select-patch-client" data-arg="hiddify">Hiddify</button>
+              <button type="button" class="pill" data-act="select-patch-client" data-arg="gui_for_singbox">GUI.for.SingBox</button>
+              <button type="button" class="pill" data-act="select-patch-client" data-arg="karing">Karing</button>
+              <button type="button" class="pill" data-act="select-patch-client" data-arg="shadowsocks_windows">Shadowsocks</button>
               <button type="button" class="pill" data-act="select-patch-client" data-arg="other">其它 / 机场专版</button>
             </div>
           </div>
@@ -473,7 +482,9 @@
           <button type="button" class="pill" data-act="select-patch-fmt" data-arg="clash_js">Clash JS 覆写脚本</button>
           <button type="button" class="pill" data-act="select-patch-fmt" data-arg="clash">Clash 原始 rules:</button>
           <button type="button" class="pill" data-act="select-patch-fmt" data-arg="singbox">sing-box JSON</button>
+          <button type="button" class="pill" data-act="select-patch-fmt" data-arg="karing_json">Karing 分流 JSON</button>
           <button type="button" class="pill" data-act="select-patch-fmt" data-arg="v2rayn">v2rayN 路由 JSON</button>
+          <button type="button" class="pill" data-act="select-patch-fmt" data-arg="ss_user_rule">SS user-rule.txt</button>
           <button type="button" class="pill" data-act="select-patch-fmt" data-arg="bypass">纯域名列表 (专贴 Bypass 框)</button>
         </div>
         <div id="clashYamlBox" class="code-box">加载中...</div>
@@ -744,20 +755,20 @@
         </details>
       </div>
 
-      <!-- 4. 纯本地离线订阅 YAML 体检器 -->
+      <!-- 4. 纯本地离线订阅 / sing-box 配置体检器 -->
       <div class="card">
         <div style="margin-bottom:10px;">
-          <strong>4. 离线订阅 YAML 体检器（100% 本机内存解析，绝不上传、不落盘、自动剔除密码/UUID）</strong>
-          <div class="muted">快速查出订阅里的 9 类高频坑：缺失 fake-ip-filter（假断网/校园网）、0.0.0.0 无密钥暴露、TUN 未开 DNS、DoH 缺纯 IP 自举死锁、全海外 DNS 缺国内策略、引用不存在策略组、缺 MATCH、宽泛误伤 DIRECT、端口与重名冲突</div>
+          <strong>4. 离线订阅 / 配置体检器（Clash YAML &amp; sing-box JSON · 100% 本机内存解析，绝不上传、不落盘、自动剔除密码/UUID）</strong>
+          <div class="muted">快速查出 Clash 订阅与 sing-box 配置高频坑：缺失 fake-ip-filter（假断网/校园网）、0.0.0.0 无密钥暴露、TUN 与系统代理双开冲突、DoH/detour 自举死锁、悬空引用、缺 sniff/MATCH 与明文凭据定位</div>
         </div>
         <div id="subAuditDropZone" class="app-dropzone" role="button" tabindex="0" data-act="click-target" data-arg="subYamlFileInput" data-enter="click-target:subYamlFileInput" style="margin-bottom:8px; padding:14px;">
-          <div>📄 拖入任意 Clash / Mihomo 订阅 <code>.yaml</code> / <code>.yml</code> 文件到这里，或点击选择本地文件（≤2 MB，纯浏览器内存读取）</div>
+          <div>📄 拖入 Clash / Mihomo 订阅（<code>.yaml</code> / <code>.yml</code>）或 sing-box 配置（<code>.json</code>）到这里，或点击选择本地文件（≤2 MB，纯浏览器内存读取）</div>
         </div>
-        <input id="subYamlFileInput" type="file" accept=".yaml,.yml,.txt" style="display:none;" data-change="sub-yaml-file" />
+        <input id="subYamlFileInput" type="file" accept=".yaml,.yml,.json,.txt" style="display:none;" data-change="sub-yaml-file" />
         <div id="subAuditFileBadge" class="muted" style="font-size:12px; margin-bottom:8px; display:none;"></div>
         <label class="field">
-          <span>或者直接粘贴订阅 YAML 内容进行离线体检：</span>
-          <textarea id="subAuditInput" rows="5" placeholder="粘贴 Clash / Mihomo 订阅 YAML 片段（仅在你的电脑内存内解析）..."></textarea>
+          <span>或者直接粘贴 Clash YAML / sing-box JSON 内容进行离线体检：</span>
+          <textarea id="subAuditInput" rows="5" placeholder="粘贴 Clash / Mihomo 订阅 YAML 或 sing-box JSON 配置片段（仅在你的电脑内存内解析）..."></textarea>
         </label>
         <div class="btn-group" style="margin-bottom:10px;">
           <button type="button" data-act="run-sub-audit">🛡️ 开始离线订阅体检</button>

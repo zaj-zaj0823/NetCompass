@@ -2,6 +2,28 @@
 
 All notable changes to **NetCompass** are documented in this file.
 
+## [0.3.0] - 2026-12-15
+
+### Full-Scenario Diagnostics, Dev Toolchain & Enterprise Audits, sing-box JSON, Diff/SARIF Export & 11-Tool Read-Only MCP
+- **Multi-Scenario Profiles & Expanded App Catalog (`profiles/*.json`, `catalog/app_catalog_extra.json`)**:
+  - Added `campus_edu`, `ai_coding_ide`, and `overseas_gaming` diagnostic profiles alongside `generic_dev` and `steam_pubg`, plus CLI `--list-profiles`; expanded app catalog via declarative JSON for Xbox/Store, Riot/Valorant, Ubisoft/EA, Battle.net, JetBrains/Cursor/Windsurf, Docker Desktop/WSL2, Telegram/Notion/Figma, HuggingFace/PyPI/DockerHub/npm.
+- **Modular Error KB (`error_kb.py`) & Weighted Multi-Root-Cause Engine (`causal_engine.py`)**:
+  - Extracted structured symptom/error matching covering WSL2/Docker, Store `0x80072EFD`/`0x80072EE7`, Teredo/NAT, `pip`/`uv`/`conda`/`cargo`/`go`/`maven`/`gradle` TLS & proxy errors, and enterprise PAC/MITM issues; Web UI surfaces copyable read-only troubleshooting commands and exact repair-tab routing across all 32 root causes.
+  - Upgraded `causal_engine.py` with explicit weighted scoring, `high`/`medium`/`low` confidence levels, and concurrent multi-root-cause convergence while keeping backward-compatible fields.
+- **Enterprise / Campus Network, Firewall & UWP Diagnostics (`enterprise_net.py`)**:
+  - Pure read-only detection of corporate SSL root CA / `REQUESTS_CA_BUNDLE` / `SSL_CERT_FILE` / `NODE_EXTRA_CA_CERTS` conflicts (with Base64 X.509 DER parsing and real running-process attribution), multi-VPN adapter split-tunnel conflicts (WireGuard/Tailscale/ZeroTier/OpenVPN/AnyConnect/EasyConnect vs proxy TUN boundary), Windows Firewall profile state, and UWP / Microsoft Store `CheckNetIsolation` loopback blocks.
+- **Layer 3 Dev Toolchain Audit & Multi-Client Read-Only Adapters (`dev_env_audit.py`, `client_adapters.py`)**:
+  - Read-only audit across `uv` (`uv.toml [pip]`), `pip`, `conda`, `cargo`, `go` (`GOPROXY`), `npm` (`NPM_CONFIG_*`), `yarn`, `pnpm`, `Gradle`, `Maven`, and `~/.docker/config.json` with masked paths/credentials and safe cleanup commands.
+  - Added read-only detection and rule-snippet export for `Hiddify`, `GUI.for.SingBox`, `NekoRay`/`NekoBox`, `Shadowsocks-Windows`/`ShadowsocksR`, `Karing`, `Clash Party`, and `Clash Nyanpasu`, plus one-click copyable Shell/IDE templates (`PowerShell 7`, `Git Bash`, `WSL2`, `VS Code`, `JetBrains`, `Docker Desktop`).
+- **Offline `sing-box` JSON Auditor (`sub_audit_rules.py`) & UDP/QUIC/PMTU Probes (`net_advanced_probes.py`)**:
+  - Extended Tab 5 offline subscription auditor to first-class `sing-box` JSON inspection (DNS detour loops, TUN `auto_route` + sysproxy conflicts, missing `sniff`, dangling `detour`/`rule_set`/`dns.server`, 1.11+ `endpoints`, 1.12+ `domain_resolver`, exposed `clash_api`, plaintext secret locations).
+  - Added bounded (`<= 3s`), non-admin UDP/STUN/QUIC and PMTU blackhole read-only probes (avoiding Fake-IP `198.18.x.x` / loopback targets).
+- **Report Diff, Bilingual Redacted Export (`--format`, `--lang`) & 11-Tool Read-Only MCP (`report_diff.py`, `report_export.py`, `i18n_cli.py`, `mcp_server.py`)**:
+  - Added `--diff BEFORE AFTER` comparison (recovered items, regressions, route drifts, latency Top-N), `--format markdown|sarif|json`, `--quiet`, and `--lang zh|en` bilingual CLI & exports with strict user-path/token redaction.
+  - Expanded read-only MCP Server from 7 to **11 tools** (`+ diff_diagnostic_reports`, `inspect_dev_env_proxies`, `audit_singbox_config`, `explain_network_symptom`).
+- **Packaging & Test Suite**:
+  - Updated `pyproject.toml` and GitHub Actions PyInstaller spec (`--add-data "catalog;catalog"` + new module hidden imports); expanded `-W error` unittest suite to **`145/145` passing** under both UTF-8 and `cp1252`.
+
 ## [0.2.1] - 2026-12-05
 
 ### Algorithm Upgrades (GitHub Benchmark-Inspired), Full-Feature Deep Audit & Clash Ecosystem Polish

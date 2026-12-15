@@ -35,6 +35,15 @@ except ImportError:
 import win32_net
 from app_store import AppRuleStore
 from causal_engine import analyze_causal_chain
+from client_adapters import inspect_client_adapters
+from dev_env_audit import audit_dev_environment
+from enterprise_net import (
+    analyze_enterprise_network,
+    inspect_windows_firewall,
+    is_proxy_tun_adapter_name,
+    parse_checknetisolation_output,
+)
+from net_advanced_probes import run_advanced_udp_mtu_probes
 from config import (
     COMMON_LOCAL_PROXY_PORTS,
     COMMON_PROXY_PROCESSES,
@@ -52,7 +61,6 @@ from config import (
 )
 
 _CRED_MASK_RE = re.compile(r"((?:https?|socks5h?)://)([^:@/\s]+):([^@/\s]+)@", re.IGNORECASE)
-_TUN_WORD_RE = re.compile(r"(?<![a-z0-9])tun\d*(?![a-z0-9])")
 _VIRTUAL_ADAPTER_KW = (
     "wintun", "clash", "mihomo", "sing-box", "singbox", "flclash", "nekobox",
     "utun", "wireguard", "tun", "vethernet", "wsl", "vmware", "virtualbox",
@@ -711,6 +719,9 @@ def compute_health_score(report: dict[str, Any]) -> dict[str, Any]:
         if code in ("NETWORK_UNREACHABLE_ALL",):
             sys_score -= 60
             link_score -= 60
+        elif code == "CAPTIVE_PORTAL_DETECTED":
+            sys_score -= 50
+            link_score -= 40
         elif code == "PROXY_PORT_MISMATCH":
             sys_score -= 40
         elif code in ("ORPHAN_PROXY", "EMPTY_PROXY_SERVER"):
@@ -720,8 +731,10 @@ def compute_health_score(report: dict[str, Any]) -> dict[str, Any]:
             sys_score -= 45
         elif code in ("ORPHAN_WINHTTP",):
             sys_score -= 22
-        elif code in ("MULTI_GATEWAY_CONFLICT", "IPV6_BLACKHOLE_RISK", "WPAD_AUTO_DETECT_ON", "PAC_CONFIGURED"):
+        elif code in ("MULTI_GATEWAY_CONFLICT", "IPV6_BLACKHOLE_RISK", "MTU_BLACKHOLE_RISK", "WPAD_AUTO_DETECT_ON", "PAC_CONFIGURED"):
             sys_score -= 12
+        elif code == "UDP_QUIC_BLOCKED":
+            link_score -= 14
         elif code in ("TUN_AND_SYSPROXY_BOTH_ACTIVE", "WATT_TOOLKIT_CONFLICT"):
             sys_score -= 15
             route_score -= 10
@@ -741,6 +754,14 @@ def compute_health_score(report: dict[str, Any]) -> dict[str, Any]:
             env_score -= 38
         elif code in ("DEAD_DEV_TOOL_PROXY", "CA_ENV_CONFLICT", "STALE_FAKE_IP_DNS", "HOSTS_OVERRIDE_CONFLICT"):
             env_score -= 18
+        elif code in ("ENTERPRISE_CA_CONFLICT", "DEV_ENV_PROXY_CONFLICT", "DEV_ENV_MIRROR_CERT_CONFLICT"):
+            env_score -= 12
+        elif code in ("VPN_TUNNEL_SPLIT_CONFLICT", "UWP_LOOPBACK_BLOCKED"):
+            sys_score -= 10
+            route_score -= 10
+        elif code == "WINDOWS_FIREWALL_BLOCK_RISK":
+            sys_score -= 22
+            link_score -= 15
 
     if endpoints:
         ok_cnt = 0
@@ -1198,8 +1219,8 @@ def _extract_loopback_controller_targets(configs: Optional[list[dict[str, Any]]]
         kind = item.get("kind", "")
         if kind in ("clash_verge_yaml", "mihomo_party_yaml", "clash_core_yaml", "clash_nyanpasu_yaml"):
             cand_files = [p]
-            # Clash Verge Rev / Clash Party 的 external-controller 与 secret 往往位于同级 clash-verge.yaml / mihomo.yaml
-            for sibling in ("clash-verge.yaml", "mihomo.yaml", "config.yaml"):
+            # Clash Verge Rev / Clash Nyanpasu / Clash Party 的 external-controller 与 secret 往往位于同级运行时配置
+            for sibling in ("clash-verge.yaml", "clash-config.yaml", "mihomo.yaml", "config.yaml"):
                 sp = p.parent / sibling
                 if sp.exists():
                     cand_files.append(sp)
@@ -1227,17 +1248,20 @@ def _normalize_loopback_ctrl_url(raw_addr: str) -> Optional[str]:
         return None
     if addr.startswith(":"):
         addr = f"127.0.0.1{addr}"
-    if not addr.startswith("http"):
+    if not addr.lower().startswith(("http://", "https://")):
         addr = f"http://{addr}"
-    parsed = urlparse(addr)
+    try:
+        parsed = urlparse(addr)
+        port = parsed.port
+    except ValueError:
+        return None
     host = (parsed.hostname or "").lower()
-    if host not in ("127.0.0.1", "localhost", "::1", "0.0.0.0"):
+    if host not in ("127.0.0.1", "localhost", "::1", "0.0.0.0", "::"):
         return None
-    port = parsed.port
-    if not port:
+    if not port or not (1024 <= int(port) <= 65535):
         return None
-    safe_host = "127.0.0.1" if host == "0.0.0.0" else ("[::1]" if host == "::1" else host)
-    return f"http://{safe_host}:{port}"
+    safe_host = "127.0.0.1" if host == "0.0.0.0" else ("[::1]" if host in ("::1", "::") else host)
+    return f"{parsed.scheme.lower()}://{safe_host}:{port}"
 
 
 def inspect_mihomo_runtime(
@@ -1255,7 +1279,9 @@ def inspect_mihomo_runtime(
             for pipe in list_active_mihomo_pipes():
                 try:
                     code, payload = named_pipe_http_request(pipe, "GET", "/configs", timeout_sec=0.9)
-                    if code == 200 and isinstance(payload, dict) and ("mode" in payload or "mixed-port" in payload or "port" in payload):
+                    if code == 200 and isinstance(payload, dict) and (
+                        "mode" in payload or "mixed-port" in payload or "port" in payload or "tun" in payload
+                    ):
                         tun_obj = payload.get("tun") if isinstance(payload.get("tun"), dict) else {}
                         return {
                             "found": True,
@@ -1315,11 +1341,14 @@ def inspect_mihomo_runtime(
         headers = {"Authorization": f"Bearer {secret}"} if secret else {}
         try:
             code, payload = getter(f"{base}/configs", headers)
-            if code == 200 and isinstance(payload, dict) and ("mode" in payload or "mixed-port" in payload or "port" in payload):
+            if code == 200 and isinstance(payload, dict) and (
+                "mode" in payload or "mixed-port" in payload or "port" in payload or "tun" in payload
+            ):
                 tun_obj = payload.get("tun") if isinstance(payload.get("tun"), dict) else {}
+                disp = base.replace("http://", "").replace("https://", "")
                 return {
                     "found": True,
-                    "controller": base.replace("http://", ""),
+                    "controller": disp,
                     "mode": str(payload.get("mode") or "").lower(),
                     "tun_enable": bool(tun_obj.get("enable", False)),
                     "mixed_port": payload.get("mixed-port") or payload.get("port"),
@@ -1328,7 +1357,7 @@ def inspect_mihomo_runtime(
             if code == 401:
                 return {
                     "found": True,
-                    "controller": base.replace("http://", ""),
+                    "controller": base.replace("http://", "").replace("https://", ""),
                     "mode": "",
                     "tun_enable": False,
                     "auth_required": True,
@@ -1350,20 +1379,8 @@ def inspect_uwp_loopback(runner: Optional[Callable[[], str]] = None) -> dict[str
             )
             raw = decode_subprocess_bytes(proc.stdout)
     except (OSError, subprocess.SubprocessError) as exc:
-        return {"ok": False, "exempt_count": 0, "exempt_apps": [], "error": str(exc)}
-
-    names: list[str] = []
-    for ln in raw.splitlines():
-        m = re.match(r"^\s*(?:名称|Name)\s*[:：]\s*(.+)$", ln, re.IGNORECASE)
-        if m:
-            name = m.group(1).strip()
-            if name and name not in names:
-                names.append(name)
-    return {
-        "ok": True,
-        "exempt_count": len(names),
-        "exempt_apps": names[:20],
-    }
+        return {"ok": False, "checked": True, "exempt_count": 0, "exempt_apps": [], "error": str(exc)}
+    return parse_checknetisolation_output(raw)
 
 
 def inspect_process_routing(
@@ -1619,43 +1636,42 @@ def inspect_network_adapters_and_dns(
     return result_obj
 
 
+def _proxy_tun_active_count(tun_info: dict[str, Any]) -> int:
+    detected = tun_info.get("detected")
+    if isinstance(detected, list) and detected:
+        return sum(
+            1
+            for t in detected
+            if isinstance(t, dict)
+            and str(t.get("connected")).lower() == "true"
+            and is_proxy_tun_adapter_name(str(t.get("name") or ""))
+        )
+    return int(tun_info.get("active_count", 0) or 0)
+
+
 def parse_tun_adapters_output(text: str) -> list[dict[str, str]]:
-    """从 `netsh interface show interface` 或 `ipconfig` 输出中识别虚拟 TUN 网卡。"""
-    keywords = ("wintun", "clash", "mihomo", "sing-box", "singbox", "flclash", "utun", "nekobox")
-    ignore_kw = ("teredo", "6to4", "isatap", "tunneling")
+    """从 `netsh interface show interface` 或 `ipconfig` 输出中识别代理虚拟 TUN 网卡（排除 VPN 隧道）。"""
     adapters: list[dict[str, str]] = []
     for line in text.splitlines():
-        low = line.lower()
-        if any(ig in low for ig in ignore_kw):
+        cleaned = line.strip()
+        if not cleaned or not is_proxy_tun_adapter_name(cleaned):
             continue
-        if any(kw in low for kw in keywords) or _TUN_WORD_RE.search(low):
-            cleaned = line.strip()
-            if not cleaned:
-                continue
-            connected = ("connected" in low or "已连接" in cleaned) and "disconnected" not in low and "已断开" not in cleaned
-            adapters.append({"name": cleaned, "connected": "true" if connected else "false"})
+        low = cleaned.lower()
+        connected = ("connected" in low or "已连接" in cleaned) and "disconnected" not in low and "已断开" not in cleaned
+        adapters.append({"name": cleaned, "connected": "true" if connected else "false"})
     return adapters
 
 
 def inspect_tun_adapters() -> dict[str, Any]:
-    """第 4a 层：检测是否存在激活状态的虚拟 TUN 网卡（优先 Win32 GetAdaptersAddresses）。"""
+    """第 4a 层：检测是否存在激活状态的代理虚拟 TUN 网卡（优先 Win32 GetAdaptersAddresses，排除 VPN）。"""
     native_adapters = win32_net.get_adapters_snapshot()
     if native_adapters is not None:
-        keywords = (
-            "wintun", "clash", "mihomo", "sing-box", "singbox", "flclash",
-            "cutecloud", "utun", "nekobox", "v2ray", "wireguard", "tailscale",
-            "tap-windows", "meta",
-        )
-        ignore_kw = ("teredo", "6to4", "isatap", "tunneling")
         detected: list[dict[str, str]] = []
         for a in native_adapters:
             name = str(a.get("name") or "").strip()
             desc = str(a.get("description") or "").strip()
             combined = f"{name} ({desc})" if desc else name
-            low = combined.lower()
-            if any(ig in low for ig in ignore_kw):
-                continue
-            if any(kw in low for kw in keywords) or _TUN_WORD_RE.search(low):
+            if is_proxy_tun_adapter_name(combined):
                 detected.append({"name": combined, "connected": "true" if a.get("up") else "false"})
         active = [x for x in detected if x["connected"] == "true"]
         return {"detected": detected, "active_count": len(active)}
@@ -1737,6 +1753,19 @@ def check_running_processes(names: list[str] = COMMON_PROXY_PROCESSES) -> dict[s
     return status
 
 
+def list_all_running_process_names() -> list[str]:
+    """只读返回当前系统全部运行中进程名（去重），供企业 CA/VPN 归因避免遗漏抓包工具与隧道进程。"""
+    native_procs = win32_net.get_process_table()
+    if native_procs is not None:
+        return sorted({exe for _, exe in native_procs if exe})
+    try:
+        res = run_hidden_subprocess(["tasklist", "/FO", "CSV", "/NH"], timeout=3.0)
+        names = {m.group(1) for ln in decode_subprocess_bytes(res.stdout).splitlines() if (m := re.match(r'^"([^"]+)"', ln.strip()))}
+        return sorted(names)
+    except (OSError, subprocess.SubprocessError):
+        return []
+
+
 def inspect_flutter_clash_config(
     prefs_path: Path,
     required_bypass: list[str],
@@ -1816,12 +1845,16 @@ def inspect_yaml_proxy_config(
         dangerous = ov_health["dangerous_bypass"] if has_bypass_field else []
         tun_section = parsed.get("tun")
         tun_sub_enable = bool(tun_section.get("enable", False)) if isinstance(tun_section, dict) else False
+        sys_proxy_enabled = bool(
+            parsed.get("enable_system_proxy")
+            or (sys_proxy_sec.get("enable", False) if sys_proxy_sec is not None else False)
+        )
         return {
             "found": True,
             "client": client_name,
             "path": mask_user_path(yaml_path),
             "tun_enabled": bool(parsed.get("enable_tun_mode") or tun_sub_enable),
-            "system_proxy_enabled": bool(parsed.get("enable_system_proxy", False)),
+            "system_proxy_enabled": sys_proxy_enabled,
             "bypass_count": len(bypass_list),
             "missing_required": missing,
             "dangerous_bypass": dangerous,
@@ -1884,7 +1917,7 @@ def inspect_all_client_configs(
             results.append(
                 inspect_flutter_clash_config(item["path"], required_bypass, forbidden_bypass, item["client"])
             )
-        elif kind in ("clash_verge_yaml", "mihomo_party_yaml"):
+        elif kind in ("clash_verge_yaml", "mihomo_party_yaml", "clash_core_yaml", "clash_nyanpasu_yaml"):
             results.append(
                 inspect_yaml_proxy_config(item["path"], required_bypass, forbidden_bypass, item["client"])
             )
@@ -2320,6 +2353,7 @@ def iter_diagnostics_events(
     winhttp_inspector: Optional[Callable[[], dict[str, Any]]] = None,
     env_inspector: Optional[Callable[[], dict[str, Any]]] = None,
     dev_tool_inspector: Optional[Callable[[], dict[str, Any]]] = None,
+    dev_env_inspector: Optional[Callable[[], dict[str, Any]]] = None,
     ca_env_inspector: Optional[Callable[[], dict[str, Any]]] = None,
     pac_fetcher: Optional[Callable[[str], Any]] = None,
     tun_inspector: Callable[[], dict[str, Any]] = inspect_tun_adapters,
@@ -2330,6 +2364,9 @@ def iter_diagnostics_events(
     client_configs_inspector: Optional[Callable[[list[str], list[str]], list[dict[str, Any]]]] = None,
     mihomo_runtime_inspector: Optional[Callable[[list[str]], dict[str, Any]]] = None,
     uwp_inspector: Optional[Callable[[], dict[str, Any]]] = None,
+    firewall_inspector: Optional[Callable[[], dict[str, Any]]] = None,
+    enterprise_inspector: Optional[Callable[[], dict[str, Any]]] = None,
+    advanced_probes_inspector: Optional[Callable[[], dict[str, Any]]] = None,
     dns_resolver: Callable[[str], dict[str, Any]] = resolve_dns,
     doh_resolver: Callable[[str], dict[str, Any]] = query_doh_alidns,
     http_prober: Callable[[str, Optional[str]], dict[str, Any]] = _http_probe_once,
@@ -2487,6 +2524,11 @@ def iter_diagnostics_events(
         dev_tool_info = dev_tool_inspector() if dev_tool_inspector else (
             {"entries": [], "dead_entries": []} if isolated_mock_mode else inspect_dev_tool_proxies(eff_tcp_checker)
         )
+        dev_env_audit_info = dev_env_inspector() if dev_env_inspector else (
+            {"read_only": True, "auto_write_expanded": False, "dead_proxies": [], "mirror_conflicts": [], "cert_issues": [], "findings": [], "cleanup_commands": [], "rollback_steps": [], "has_issues": False, "summary": ""}
+            if (isolated_mock_mode or env_inspector is not None or dev_tool_inspector is not None)
+            else audit_dev_environment(tcp_checker=eff_tcp_checker, allow_host_probe=True)
+        )
         ca_env_info = ca_env_inspector() if ca_env_inspector else (
             {"checked": 0, "broken_ca_vars": [], "valid_ca_vars": []} if isolated_mock_mode else inspect_ca_env_conflicts()
         )
@@ -2495,6 +2537,7 @@ def iter_diagnostics_events(
             {
                 "env_proxies": env_info,
                 "dev_tool_proxies": dev_tool_info,
+                "dev_env_audit": dev_env_audit_info,
                 "ca_env": ca_env_info,
             },
         )
@@ -2529,6 +2572,11 @@ def iter_diagnostics_events(
             active_processes=active_clients,
             detected_configs=detected_raw_configs,
         )
+    client_adapters_info = inspect_client_adapters(
+        active_processes=active_clients,
+        detected_configs=client_configs,
+        allow_host_probe=(not isolated_mock_mode and client_configs_inspector is None),
+    )
     if mihomo_runtime_inspector is not None:
         mihomo_runtime = mihomo_runtime_inspector(active_clients)
     elif isolated_mock_mode or skip_network_probe:
@@ -2542,7 +2590,12 @@ def iter_diagnostics_events(
             allow_named_pipe=(not isolated_mock_mode),
         )
     uwp_info = uwp_inspector() if uwp_inspector else (
-        {"ok": True, "exempt_count": 0, "exempt_apps": []} if (isolated_mock_mode or not deep) else inspect_uwp_loopback()
+        {"ok": True, "checked": False, "exempt_count": 0, "exempt_apps": []} if (isolated_mock_mode or not deep) else inspect_uwp_loopback()
+    )
+    firewall_info = firewall_inspector() if firewall_inspector else (
+        {"ok": True, "checked": False, "parsed_count": 0, "profiles": {}, "has_blocking_risk": False, "findings": []}
+        if (isolated_mock_mode or not deep)
+        else inspect_windows_firewall()
     )
 
     issues: list[dict[str, str]] = []
@@ -2648,6 +2701,18 @@ def iter_diagnostics_events(
                 "detail": f"即使清理环境变量，Git/npm 仍会优先使用自身配置并报错: {', '.join(dev_tool_info['dead_entries'])}",
             }
         )
+    if dev_env_audit_info.get("dead_proxies"):
+        dlist = [f"{p.get('tool')} {p.get('key')}={p.get('value')}" for p in dev_env_audit_info["dead_proxies"][:4]]
+        cmd_hint = f" 清理建议: {dev_env_audit_info['dead_proxies'][0].get('cleanup_cmd', '')}" if dev_env_audit_info["dead_proxies"] else ""
+        issues.append({"severity": "warning", "code": "DEV_ENV_PROXY_CONFLICT",
+                       "title": f"发现扩展开发工具残留死代理端口（{len(dev_env_audit_info['dead_proxies'])} 项）",
+                       "detail": f"uv/pip/conda/cargo/go/yarn/pnpm/Gradle/Maven 配置失效代理: {', '.join(dlist)}。{cmd_hint}"})
+    mc_ci = list(dev_env_audit_info.get("mirror_conflicts") or []) + list(dev_env_audit_info.get("cert_issues") or [])
+    if mc_ci:
+        titles = "；".join(str(x.get("title") or "") for x in mc_ci[:3])
+        issues.append({"severity": "warning", "code": "DEV_ENV_MIRROR_CERT_CONFLICT",
+                       "title": f"发现开发工具镜像源或证书配置异常（{len(mc_ci)} 项）",
+                       "detail": f"{titles}（只读审计提示，可按建议备份后手动清理）"})
     if ca_env_info.get("broken_ca_vars"):
         broken_names = ", ".join(x["key"] for x in ca_env_info["broken_ca_vars"])
         issues.append(
@@ -2669,7 +2734,8 @@ def iter_diagnostics_events(
                 "detail": "两者同时开启本地反代/Hosts 改写易导致 443 端口冲突或 Steam/GitHub 证书错乱，建议只保留其中一个进行加速。",
             }
         )
-    if proxy_enable == 1 and port_alive and tun_info.get("active_count", 0) > 0:
+    proxy_tun_active_cnt = _proxy_tun_active_count(tun_info)
+    if proxy_enable == 1 and port_alive and proxy_tun_active_cnt > 0:
         issues.append(
             {
                 "severity": "warning",
@@ -2754,6 +2820,7 @@ def iter_diagnostics_events(
     )
 
     endpoint_results: list[dict[str, Any]] = []
+    captive_info: dict[str, Any] = {}
     if not skip_network_probe and endpoints:
         # 复用单次扫描级联连接池：若当前网卡无 IPv6 网关，直连池直绑 IPv4 避免无谓 IPv6 黑洞超时
         use_pooled_http = http_prober is _http_probe_once
@@ -2827,7 +2894,7 @@ def iter_diagnostics_events(
             if auto_config_url and pac_r in ("direct", "proxy") and proxy_enable == 0:
                 effective_route = pac_r
             elif proxy_enable == 0 or not port_alive:
-                effective_route = "tun_or_direct" if tun_info.get("active_count", 0) > 0 else "direct"
+                effective_route = "tun_or_direct" if proxy_tun_active_cnt > 0 else "direct"
             else:
                 effective_route = "direct" if bypassed else "proxy"
 
@@ -2984,7 +3051,7 @@ def iter_diagnostics_events(
                     }
                 )
         fake_ip_hosts = [r["host"] for r in endpoint_results if r.get("dns", {}).get("fake_ip")]
-        if fake_ip_hosts and tun_info.get("active_count", 0) == 0:
+        if fake_ip_hosts and proxy_tun_active_cnt == 0:
             issues.append(
                 {
                     "severity": "warning",
@@ -3085,6 +3152,59 @@ def iter_diagnostics_events(
                     }
                 )
 
+    adapters_snapshot = None if (isolated_mock_mode or network_base_inspector is not None) else win32_net.get_adapters_snapshot()
+    enterprise_procs = (
+        (list_all_running_process_names() or active_clients)
+        if (process_checker is check_running_processes and not isolated_mock_mode)
+        else active_clients
+    )
+    enterprise_info = enterprise_inspector() if enterprise_inspector else analyze_enterprise_network(
+        ca_env_info=ca_env_info,
+        network_base=network_base,
+        tun_info=tun_info,
+        active_processes=enterprise_procs,
+        proxy_enable=bool(proxy_enable == 1 and port_alive),
+        override_patterns=override_patterns,
+        captive_info=captive_info,
+        adapters=adapters_snapshot,
+        uwp_info=uwp_info,
+        firewall_info=firewall_info,
+        selected_apps=selected_apps,
+        winhttp_info=winhttp_info,
+        proxy_host=host or "",
+    )
+    first_dns = next((d for d in (network_base.get("dns_servers") or []) if ":" not in str(d)), None)
+    allow_live_adv = bool(deep and not skip_network_probe and not isolated_mock_mode)
+    adv_socks = (
+        port
+        if (
+            proxy_enable == 1
+            and port_alive
+            and port
+            and (
+                proxy_scheme == "socks5"
+                or (allow_live_adv and tcp_checker is check_tcp_listen and sniff_local_proxy_protocol(host or "127.0.0.1", port, timeout_sec=0.08) in ("socks5", "mixed"))
+            )
+        )
+        else None
+    )
+    advanced_udp_mtu = advanced_probes_inspector() if advanced_probes_inspector else run_advanced_udp_mtu_probes(
+        adapters=adapters_snapshot,
+        dns_server=first_dns,
+        local_socks_port=adv_socks,
+        allow_network_probe=allow_live_adv,
+    )
+    seen_codes = {i.get("code") for i in issues}
+    for extra_issue in [*(enterprise_info.get("issues") or []), *(advanced_udp_mtu.get("issues") or [])]:
+        if extra_issue.get("code") not in seen_codes:
+            issues.append(extra_issue)
+            seen_codes.add(extra_issue.get("code"))
+    portal_adv = enterprise_info.get("portal_bypass") or {}
+    if portal_adv.get("proxy_blocking_portal"):
+        for iss in issues:
+            if iss.get("code") == "CAPTIVE_PORTAL_DETECTED":
+                iss["detail"] = f"{iss['detail']} 建议直连白名单: {portal_adv.get('copyable_override_snippet', '')}"
+
     has_critical = any(i["severity"] == "critical" for i in issues)
     has_warning = any(i["severity"] == "warning" for i in issues)
     overall_status = "critical" if has_critical else ("warning" if has_warning else "healthy")
@@ -3108,14 +3228,19 @@ def iter_diagnostics_events(
             "winhttp": winhttp_info,
             "env_proxies": env_info,
             "dev_tool_proxies": dev_tool_info,
+            "dev_env_audit": dev_env_audit_info,
             "ca_env": ca_env_info,
             "tun_adapters": tun_info,
             "hosts": hosts_info,
             "uwp_loopback": uwp_info,
+            "windows_firewall": firewall_info,
+            "enterprise_net": enterprise_info,
+            "advanced_udp_mtu": advanced_udp_mtu,
         },
         "clients": {
             "active_processes": active_clients,
             "detected_configs": client_configs,
+            "adapters": client_adapters_info,
             "mihomo_runtime": mihomo_runtime,
             "discovered_proxy_ports": discovered_proxy_ports,
         },
@@ -3135,6 +3260,7 @@ def run_full_diagnostics(
     winhttp_inspector: Optional[Callable[[], dict[str, Any]]] = None,
     env_inspector: Optional[Callable[[], dict[str, Any]]] = None,
     dev_tool_inspector: Optional[Callable[[], dict[str, Any]]] = None,
+    dev_env_inspector: Optional[Callable[[], dict[str, Any]]] = None,
     ca_env_inspector: Optional[Callable[[], dict[str, Any]]] = None,
     pac_fetcher: Optional[Callable[[str], Any]] = None,
     tun_inspector: Callable[[], dict[str, Any]] = inspect_tun_adapters,
@@ -3145,6 +3271,9 @@ def run_full_diagnostics(
     client_configs_inspector: Optional[Callable[[list[str], list[str]], list[dict[str, Any]]]] = None,
     mihomo_runtime_inspector: Optional[Callable[[list[str]], dict[str, Any]]] = None,
     uwp_inspector: Optional[Callable[[], dict[str, Any]]] = None,
+    firewall_inspector: Optional[Callable[[], dict[str, Any]]] = None,
+    enterprise_inspector: Optional[Callable[[], dict[str, Any]]] = None,
+    advanced_probes_inspector: Optional[Callable[[], dict[str, Any]]] = None,
     dns_resolver: Callable[[str], dict[str, Any]] = resolve_dns,
     doh_resolver: Callable[[str], dict[str, Any]] = query_doh_alidns,
     http_prober: Callable[[str, Optional[str]], dict[str, Any]] = _http_probe_once,
@@ -3163,6 +3292,7 @@ def run_full_diagnostics(
         winhttp_inspector=winhttp_inspector,
         env_inspector=env_inspector,
         dev_tool_inspector=dev_tool_inspector,
+        dev_env_inspector=dev_env_inspector,
         ca_env_inspector=ca_env_inspector,
         pac_fetcher=pac_fetcher,
         tun_inspector=tun_inspector,
@@ -3173,6 +3303,9 @@ def run_full_diagnostics(
         client_configs_inspector=client_configs_inspector,
         mihomo_runtime_inspector=mihomo_runtime_inspector,
         uwp_inspector=uwp_inspector,
+        firewall_inspector=firewall_inspector,
+        enterprise_inspector=enterprise_inspector,
+        advanced_probes_inspector=advanced_probes_inspector,
         dns_resolver=dns_resolver,
         doh_resolver=doh_resolver,
         http_prober=http_prober,

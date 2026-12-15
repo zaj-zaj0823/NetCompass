@@ -407,15 +407,23 @@ rules:
         from mcp_server import TOOL_DEFINITIONS, handle_mcp_message
         import tray
 
-        # 1. MCP 工具清单升级至 7 个只读工具
+        # 1. MCP 工具清单升级至 11 个只读工具
         tool_names = {t["name"] for t in TOOL_DEFINITIONS}
-        self.assertEqual(len(TOOL_DEFINITIONS), 7)
-        for expected_tool in ("inspect_clash_kernel", "inspect_clash_rule_hits", "audit_clash_subscription"):
+        self.assertEqual(len(TOOL_DEFINITIONS), 11)
+        for expected_tool in (
+            "inspect_clash_kernel",
+            "inspect_clash_rule_hits",
+            "audit_clash_subscription",
+            "diff_diagnostic_reports",
+            "inspect_dev_env_proxies",
+            "audit_singbox_config",
+            "explain_network_symptom",
+        ):
             self.assertIn(expected_tool, tool_names)
 
         # 2. 3 个新增只读 MCP 工具调用 + 异常密钥脱敏校验
         r_list = handle_mcp_message({"jsonrpc": "2.0", "id": 10, "method": "tools/list"})
-        self.assertEqual(len(r_list["result"]["tools"]), 7)
+        self.assertEqual(len(r_list["result"]["tools"]), 11)
 
         r_k = handle_mcp_message(
             {"jsonrpc": "2.0", "id": 11, "method": "tools/call", "params": {"name": "inspect_clash_kernel", "arguments": {}}},
@@ -768,6 +776,137 @@ rules:
         self.assertNotIn("补齐 0 项", plan_danger_only[0]["target_summary"])
         self.assertNotIn("游戏测区", plan_danger_only[0]["label"])
         self.assertIn("*.steampowered.com", plan_danger_only[0]["target_summary"])
+
+        # 9. Clash/Mihomo 订阅审计：LAN IP external-controller 无 secret、fallback DoH 引导缺口、fake-ip-filter 等价语法
+        lan_fallback_yaml = """
+external-controller: 192.168.1.50:9090
+dns:
+  enable: true
+  enhanced-mode: fake-ip
+  fake-ip-filter:
+    - geosite:private
+    - +.msftconnecttest.com
+    - +.msftncsi.com
+    - +.edu.cn
+  nameserver:
+    - 223.5.5.5
+  fallback:
+    - https://dns.google/dns-query
+proxies:
+  - name: Node-1
+    type: ss
+rules:
+  - MATCH,DIRECT
+"""
+        aud_lf = audit_subscription_yaml(lan_fallback_yaml)
+        lf_codes = {i["code"] for i in aud_lf["issues"]}
+        self.assertIn("EXPOSED_CONTROLLER_NO_SECRET", lf_codes)
+        self.assertIn("DNS_BOOTSTRAP_DEADLOCK", lf_codes)
+        self.assertNotIn("MISSING_FAKE_IP_FILTER", lf_codes)
+
+        plus_lan_yaml = """
+dns:
+  enable: true
+  enhanced-mode: fake-ip
+  default-nameserver: [223.5.5.5]
+  fake-ip-filter: [+.lan, +.local, '*.msftconnecttest.com', '*.msftncsi.com', '*.edu.cn']
+  nameserver: [223.5.5.5]
+proxies:
+  - name: Node-1
+    type: ss
+rules:
+  - MATCH,DIRECT
+"""
+        self.assertNotIn("MISSING_FAKE_IP_FILTER", {i["code"] for i in audit_subscription_yaml(plus_lan_yaml)["issues"]})
+
+    def test_07_ipv6_wildcard_nyanpasu_sysproxy_and_broad_direct_rules(self) -> None:
+        from kernel_bridge import discover_kernel_targets
+        from net_probe import (
+            _extract_loopback_controller_targets,
+            _normalize_loopback_ctrl_url,
+            inspect_all_client_configs,
+            inspect_mihomo_runtime,
+            inspect_yaml_proxy_config,
+        )
+
+        # 1. [::]:port 双栈通配回环控制器归一化
+        self.assertEqual(normalize_loopback_controller_url("[::]:9097"), "http://[::1]:9097")
+        self.assertEqual(normalize_loopback_controller_url("https://[::]:9098"), "https://[::1]:9098")
+        self.assertEqual(_normalize_loopback_ctrl_url("[::]:9097"), "http://[::1]:9097")
+        self.assertIsNone(_normalize_loopback_ctrl_url("127.0.0.1:80"))
+        self.assertIsNone(_normalize_loopback_ctrl_url("http://[::1:bad"))
+
+        # 2. Clash Nyanpasu 同级 clash-config.yaml 控制器/密钥发现 & sysProxy.enable 解析
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_p = Path(tmp)
+            nyan_dir = tmp_p / "clash-nyanpasu"
+            nyan_dir.mkdir(parents=True, exist_ok=True)
+            nyan_cfg = nyan_dir / "nyanpasu-config.yaml"
+            nyan_cfg.write_text("sysProxy:\n  enable: true\n  bypass: []\n", encoding="utf-8")
+            (nyan_dir / "clash-config.yaml").write_text(
+                'external-controller: "[::]:9097"\nsecret: "nyan-secret"\n',
+                encoding="utf-8",
+            )
+            fake_cfgs = [{"client": "Clash Nyanpasu", "kind": "clash_nyanpasu_yaml", "path": nyan_cfg}]
+            targets = discover_kernel_targets(
+                configs=fake_cfgs,
+                active_clients=["Clash Nyanpasu"],
+                pipes_provider=lambda: [],
+                tcp_checker=lambda h, p: p == 9097,
+            )
+            self.assertTrue(any(t["endpoint"] == "http://[::1]:9097" and t["has_secret"] for t in targets))
+            extracted = _extract_loopback_controller_targets(configs=fake_cfgs)
+            self.assertIn(("[::]:9097", "nyan-secret"), extracted)
+
+            rt = inspect_mihomo_runtime(
+                configs=fake_cfgs,
+                active_clients=["Clash Nyanpasu"],
+                http_get=lambda url, hdrs: (200, {"tun": {"enable": True}}) if "[::1]:9097" in url and hdrs.get("Authorization") == "Bearer nyan-secret" else (404, {}),
+                allow_named_pipe=False,
+            )
+            self.assertTrue(rt["found"])
+            self.assertTrue(rt["tun_enable"])
+
+            y_insp = inspect_yaml_proxy_config(nyan_cfg, ["api.bilibili.com"], ["api.steampowered.com"], "Clash Nyanpasu")
+            self.assertTrue(y_insp["system_proxy_enabled"])
+            all_insp = inspect_all_client_configs(["api.bilibili.com"], ["api.steampowered.com"], detected_configs=fake_cfgs)
+            self.assertEqual(len(all_insp), 1)
+            self.assertTrue(all_insp[0]["system_proxy_enabled"])
+
+        # 3. 订阅审计：BROAD_DIRECT_RULE 扩展 AI/游戏域名与修饰符，且不误报 api.steampowered.com / *.googleapis.cn
+        risky_ai_yaml = """
+proxies:
+  - name: Node-A
+    type: ss
+rules:
+  - DOMAIN-SUFFIX,anthropic.com,DIRECT
+  - DOMAIN,claude.ai,DIRECT
+  - DOMAIN-SUFFIX,steampowered.com,DIRECT,no-resolve
+  - MATCH , Node-A
+"""
+        aud_ai = audit_subscription_yaml(risky_ai_yaml)
+        ai_codes = {i["code"] for i in aud_ai["issues"]}
+        self.assertIn("BROAD_DIRECT_RULE", ai_codes)
+        self.assertNotIn("MISSING_MATCH_FALLBACK", ai_codes)
+        broad_issue = next(i for i in aud_ai["issues"] if i["code"] == "BROAD_DIRECT_RULE")
+        self.assertIn("anthropic.com", broad_issue["detail"])
+        self.assertIn("claude.ai", broad_issue["detail"])
+        self.assertIn("steampowered.com", broad_issue["detail"])
+
+        safe_cn_yaml = """
+proxies:
+  - name: Node-A
+    type: ss
+rules:
+  - DOMAIN,api.steampowered.com,DIRECT
+  - DOMAIN,api.steampowered.com,DIRECT,no-resolve
+  - DOMAIN,services.googleapis.cn,DIRECT
+  - MATCH , Node-A
+"""
+        aud_safe = audit_subscription_yaml(safe_cn_yaml)
+        safe_codes = {i["code"] for i in aud_safe["issues"]}
+        self.assertNotIn("BROAD_DIRECT_RULE", safe_codes)
+        self.assertNotIn("MISSING_MATCH_FALLBACK", safe_codes)
 
 
 if __name__ == "__main__":

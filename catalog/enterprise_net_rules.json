@@ -1,0 +1,76 @@
+{
+  "enterprise_ca_signatures": [
+    {"id": "zscaler", "label": "Zscaler SSL Inspection", "keywords": ["zscaler"]},
+    {"id": "netskope", "label": "Netskope Enterprise CA", "keywords": ["netskope"]},
+    {"id": "paloalto", "label": "Palo Alto GlobalProtect", "keywords": ["globalprotect", "paloalto", "pan-os"]},
+    {"id": "cloudflare_warp", "label": "Cloudflare Zero Trust / WARP", "keywords": ["cloudflare", "warp-ca", "gateway-ca"]},
+    {"id": "fortinet", "label": "Fortinet SSL Inspection", "keywords": ["fortinet", "fortigate"]},
+    {"id": "cisco_umbrella", "label": "Cisco Umbrella / AnyConnect", "keywords": ["umbrella", "cisco"]},
+    {"id": "sangfor", "label": "深信服 / EasyConnect", "keywords": ["sangfor", "easyconnect", "atrust", "深信服"]},
+    {"id": "qianxin", "label": "奇安信企业根证书", "keywords": ["qianxin", "奇安信", "skyeye"]},
+    {"id": "symantec_bluecoat", "label": "Symantec / BlueCoat ProxySG", "keywords": ["bluecoat", "symantec", "proxysg"]},
+    {"id": "corporate_generic", "label": "企业内部自签根证书", "keywords": ["corp-ca", "corp_ca", "enterprise", "internal-ca", "company-ca", "intranet-ca"]}
+  ],
+  "proxy_mitm_ca_signatures": [
+    {"id": "mitmproxy", "label": "mitmproxy CA", "keywords": ["mitmproxy"], "processes": ["mitmproxy", "mitmweb", "mitmdump"]},
+    {"id": "charles", "label": "Charles Proxy CA", "keywords": ["charles"], "processes": ["charles"]},
+    {"id": "fiddler", "label": "Fiddler Root CA", "keywords": ["fiddler"], "processes": ["fiddler"]},
+    {"id": "proxyman", "label": "Proxyman CA", "keywords": ["proxyman"], "processes": ["proxyman"]},
+    {"id": "burp", "label": "Burp Suite CA", "keywords": ["burpsuite", "portswigger", "burp-ca"], "processes": ["burp"]},
+    {"id": "whistle", "label": "Whistle Proxy CA", "keywords": ["whistle"], "processes": ["whistle", "node"]},
+    {"id": "watt_toolkit", "label": "Watt Toolkit (Steam++) CA", "keywords": ["watttoolkit", "watt-toolkit", "steam++"], "processes": ["watttoolkit", "steam++"]}
+  ],
+  "vpn_adapters": [
+    {"id": "wireguard", "label": "WireGuard", "keywords": ["wireguard", "amneziawg", "wg-quick", "wg0", "wg1"], "bypass_hints": ["10.*", "192.168.*", "*.local"], "processes": ["wireguard.exe"]},
+    {"id": "tailscale", "label": "Tailscale", "keywords": ["tailscale"], "bypass_hints": ["100.64.*", "100.100.100.100", "*.ts.net"], "processes": ["tailscaled.exe", "tailscale-ipn.exe"]},
+    {"id": "zerotier", "label": "ZeroTier", "keywords": ["zerotier"], "bypass_hints": ["10.*", "172.16.*", "192.168.*"], "processes": ["zerotier_desktop_ui.exe", "zerotier-one_x64.exe", "zerotier-one_x86.exe"]},
+    {"id": "openvpn", "label": "OpenVPN", "keywords": ["openvpn", "tap-windows", "tap-ovpn", "wintun-ovpn", "ovpn"], "bypass_hints": ["10.*", "172.16.*", "*.lan", "*.local"], "processes": ["openvpn.exe", "openvpn-gui.exe"]},
+    {"id": "cisco_anyconnect", "label": "Cisco AnyConnect", "keywords": ["anyconnect", "cisco secure client", "csc_vpnagent", "cisco"], "bypass_hints": ["10.*", "172.16.*", "*.corp", "*.local"], "processes": ["vpnui.exe", "vpnagent.exe", "csc_ui.exe"]},
+    {"id": "easyconnect", "label": "EasyConnect / 深信服 VPN", "keywords": ["easyconnect", "sangfor", "atrust", "深信服"], "bypass_hints": ["10.*", "172.16.*", "192.168.*", "*.edu.cn", "*.local"], "processes": ["easyconnect.exe", "sangforudprotect.exe", "atrusttray.exe"]}
+  ],
+  "proxy_tun_keywords": ["clash", "mihomo", "sing-box", "singbox", "flclash", "nekobox", "hiddify", "karing", "cutecloud", "v2ray", "wintun", "meta"],
+  "ignore_adapter_keywords": ["teredo", "6to4", "isatap", "tunneling"],
+  "campus_base_bypass": ["*.edu.cn", "10.*", "172.16.*", "192.168.*", "www.msftconnecttest.com", "<local>"],
+  "conflict_templates": {
+    "single_cert_store_override": {
+      "title": "{keys} 指向单张根证书文件，将覆盖整套公共 CA 信任库",
+      "detail": "Python/requests/curl 使用上述变量时会整体替换系统/certifi 根证书集合，若仅含单张企业或代理证书，访问普通公网 HTTPS 将报 CERTIFICATE_VERIFY_FAILED。",
+      "advice": "将企业/代理根证书追加到完整 Mozilla cacert.pem 合并包中，或改用仅做追加的 NODE_EXTRA_CA_CERTS。"
+    },
+    "enterprise_and_proxy_ca_mix": {
+      "title": "多个证书环境变量指向不同根证书来源（企业审查 CA 与代理 CA 混用）",
+      "detail": "REQUESTS_CA_BUNDLE / SSL_CERT_FILE / NODE_EXTRA_CA_CERTS 指向不一致证书路径，易导致 Python、Node.js 与 Git 对同一代理链路校验证书表现分裂。",
+      "advice": "统一合并为一份包含系统根证书 + 企业/代理根证书的 PEM 包，或按需移除冲突的调试 CA 变量。"
+    },
+    "enterprise_ca_with_local_proxy": {
+      "title": "检测到企业 SSL 审查根证书（{vendors}）与本地代理同时启用",
+      "detail": "企业网边界防火墙会重签 HTTPS 证书；若经本地代理转发且缺少合并根证书或未绕行内网，命令行工具易出现 TLS 握手失败或双重审查中断。",
+      "advice": "确认企业内网域名已加入直连白名单，并为命令行保留包含企业根证书的合并信任包。"
+    },
+    "stale_proxy_mitm_ca": {
+      "title": "环境变量仍指向 {label}，但未检测到对应抓包/反代进程运行",
+      "detail": "残留的调试代理根证书环境变量会在关闭抓包工具后干扰正常 TLS 信任链或与系统代理产生偏差。",
+      "advice": "若已停止使用 {label}，建议备份并移除对应 CA 环境变量。"
+    },
+    "multi_vpn_coexistence": {
+      "title": "同时激活多个 VPN 隧道（{families}）",
+      "detail": "多条 VPN 虚拟网卡并存易导致默认路由优先级争抢、企业/组网 DNS 劫持与部分站点随机丢包。",
+      "advice": "同一时间仅保留一个主用 VPN 连接，或为组网工具（如 Tailscale/ZeroTier）显式配置内网路由隔离。"
+    },
+    "vpn_and_proxy_tun_conflict": {
+      "title": "VPN 隧道（{families}）与代理 TUN 虚拟网卡并存",
+      "detail": "双虚拟网卡会互相抢夺全局路由或触发 Clash Fake-IP (198.18.x.x) 劫持，常导致内网/学校资源打不开或 VPN 掉线。",
+      "advice": "开启企业/校园 VPN 时关闭代理软件 TUN 模式（改用系统代理 + 分流白名单），并在配置中跳过 VPN 网段。"
+    },
+    "vpn_and_sysproxy_conflict": {
+      "title": "VPN 隧道（{families}）开启期间系统代理仍处于启用状态",
+      "detail": "若未将 VPN 内网段与校园/企业后缀加入 ProxyOverride，浏览器与桌面软件会把内网请求发往海外代理导致超时。",
+      "advice": "将推荐内网规则（{rules}）加入系统绕过列表，或使用内网期间暂停系统代理。"
+    },
+    "vpn_default_gateway_overlap": {
+      "title": "VPN 虚拟网卡配置了默认网关且与物理网卡网关并存",
+      "detail": "全流量接管型 VPN 与物理网关跃点数接近时，可能引起外网回包非对称路由或游戏/会议断流。",
+      "advice": "确认是否需要 VPN 全局接管；若仅访问内网，建议在 VPN 客户端启用 Split-Tunnel（按网段分流）。"
+    }
+  }
+}

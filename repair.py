@@ -1450,18 +1450,29 @@ def generate_rule_snippets(
             seen_pd.add(h)
             proxy_domains.append(h)
 
-    singbox_obj = {
-        "route": {
-            "rules": [
-                {"domain_suffix": direct_domains, "outbound": "direct"},
-                {"domain_suffix": proxy_domains, "outbound": "proxy"},
-            ]
-        }
-    }
-    v2rayn_obj = [
-        {"remarks": "NetCompass Direct", "outboundTag": "direct", "domain": [f"domain:{d}" for d in direct_domains]},
-        {"remarks": "NetCompass Proxy", "outboundTag": "proxy", "domain": [f"domain:{d}" for d in proxy_domains]},
-    ]
+    from client_adapters import build_all_client_direct_snippets, generate_shell_ide_proxy_templates
+    adapter_snips = build_all_client_direct_snippets(
+        proxy_server=proxy_addr, required_bypass=combined["required_bypass_domains"], endpoints=combined["endpoints"]
+    )
+    shell_ide_templates = generate_shell_ide_proxy_templates(
+        proxy_server=proxy_addr, bypass_domains=direct_domains, strict=False
+    )
+    singbox_json_text = (adapter_snips.get("gui_for_singbox") or {}).get("snippet") or json.dumps(
+        {"route": {"rules": [
+            *([{"domain_suffix": direct_domains, "outbound": "direct"}] if direct_domains else []),
+            *([{"domain_suffix": proxy_domains, "outbound": "proxy"}] if proxy_domains else []),
+        ]}},
+        ensure_ascii=False,
+        indent=2,
+    )
+    v2rayn_json_text = (adapter_snips.get("v2rayn") or {}).get("snippet") or json.dumps(
+        [
+            *([{"remarks": "NetCompass Direct", "outboundTag": "direct", "domain": [f"domain:{d}" for d in direct_domains]}] if direct_domains else []),
+            *([{"remarks": "NetCompass Proxy", "outboundTag": "proxy", "domain": [f"domain:{d}" for d in proxy_domains]}] if proxy_domains else []),
+        ],
+        ensure_ascii=False,
+        indent=2,
+    )
 
     return {
         "proxy_server": proxy_addr,
@@ -1470,8 +1481,12 @@ def generate_rule_snippets(
         "clash_prepend_yaml": "\n".join(clash_prepend_lines),
         "clash_js_script": clash_js_script,
         "bypass_domains_text": bypass_domains_text,
-        "singbox_json": json.dumps(singbox_obj, ensure_ascii=False, indent=2),
-        "v2rayn_json": json.dumps(v2rayn_obj, ensure_ascii=False, indent=2),
+        "singbox_json": singbox_json_text,
+        "v2rayn_json": v2rayn_json_text,
+        "ss_user_rule_text": (adapter_snips.get("shadowsocks_windows") or {}).get("snippet", ""),
+        "karing_json": (adapter_snips.get("karing") or {}).get("snippet", ""),
+        "client_direct_snippets": adapter_snips,
+        "shell_ide_templates": shell_ide_templates,
         "git_set_cmd": git_set_cmd,
         "git_unset_cmd": git_unset_cmd,
         "cli_env_cmd": pip_npm_cmd,

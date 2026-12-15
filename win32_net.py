@@ -528,6 +528,7 @@ def get_adapters_snapshot() -> Optional[list[dict[str, Any]]]:
                     "description": str(a.Description or ""),
                     "up": int(a.OperStatus) == IF_OPER_STATUS_UP,
                     "if_type": int(a.IfType),
+                    "mtu": int(a.Mtu),
                     "gateways_v4": gw4,
                     "gateways_v6": gw6,
                     "dns_servers": dns_servers,

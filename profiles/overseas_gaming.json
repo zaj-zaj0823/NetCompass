@@ -1,0 +1,78 @@
+{
+  "id": "overseas_gaming",
+  "name": "多平台联机游戏分流（Steam / Epic / Xbox / Battle.net / Discord）",
+  "description": "适用于 Windows 跨平台游戏玩家：核心游戏 CDN 与国内平台直连跑满带宽，海外商店、社区、Xbox Live 与 Discord 语音稳定走代理。",
+  "required_bypass_domains": [
+    "localhost",
+    "127.*",
+    "*.cn",
+    "*.qq.com",
+    "*.gtimg.cn",
+    "api.steampowered.com",
+    "login.steampowered.com",
+    "*.steamcontent.com",
+    "*.steamserver.net",
+    "cdn.akamai.steamstatic.com",
+    "download.epicgames.com",
+    "fastly-download.epicgames.com"
+  ],
+  "forbidden_bypass_patterns": [
+    "*.steampowered.com",
+    "store.steampowered.com",
+    "steamcommunity.com",
+    "*.steamcommunity.com",
+    "store.epicgames.com",
+    "*.xboxlive.com",
+    "*.battle.net",
+    "*.riotgames.com",
+    "discord.com",
+    "*.discord.com"
+  ],
+  "endpoints": [
+    {
+      "id": "steam_api",
+      "category": "Steam",
+      "name": "Steam 核心 API",
+      "host": "api.steampowered.com",
+      "url": "https://api.steampowered.com/ISteamWebAPIUtil/GetServerInfo/v1/",
+      "expected_route": "direct",
+      "note": "国内直连可达，绕过代理避免登录与连接波动"
+    },
+    {
+      "id": "steam_store",
+      "category": "Steam",
+      "name": "Steam 商店主页",
+      "host": "store.steampowered.com",
+      "url": "https://store.steampowered.com/",
+      "expected_route": "proxy",
+      "note": "商店与社区建议保留走系统代理"
+    },
+    {
+      "id": "epic_store",
+      "category": "Epic Games",
+      "name": "Epic 游戏商店",
+      "host": "store.epicgames.com",
+      "url": "https://store.epicgames.com/",
+      "expected_route": "proxy",
+      "note": "商店与领游戏页面走代理更稳定，大文件 CDN 已配直连"
+    },
+    {
+      "id": "discord_main",
+      "category": "联机语音",
+      "name": "Discord 主站",
+      "host": "discord.com",
+      "url": "https://discord.com/",
+      "expected_route": "proxy",
+      "note": "组队开黑语音与社区页面需保留走系统代理"
+    },
+    {
+      "id": "domestic_cn",
+      "category": "基础连通",
+      "name": "国内连通性基准",
+      "host": "www.baidu.com",
+      "url": "https://www.baidu.com/",
+      "expected_route": "any",
+      "note": "仅校验本地基础网络是否通畅"
+    }
+  ]
+}

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "netcompass"
-version = "0.2.1"
+version = "0.3.0"
 description = "Read-only diagnostics, Clash/Mihomo kernel cockpit, client integration bridge, and safety-gated WinINet proxy repair dashboard for Windows gaming and development."
 readme = "README.md"
 license = { text = "MIT" }
@@ -40,11 +40,20 @@ py-modules = [
     "app_catalog",
     "app_store",
     "causal_engine",
+    "client_adapters",
     "config",
+    "dev_env_audit",
+    "enterprise_net",
+    "error_kb",
+    "i18n_cli",
     "kernel_bridge",
     "mcp_server",
+    "net_advanced_probes",
     "net_probe",
     "repair",
+    "report_diff",
+    "report_export",
+    "sub_audit_rules",
     "subscription_audit",
     "tray",
     "win32_net",

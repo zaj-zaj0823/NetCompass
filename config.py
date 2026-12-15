@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import ssl
 import subprocess
 import sys
@@ -19,14 +20,23 @@ _SSL_CTX_SINGLETON: ssl.SSLContext | None = None
 
 
 def shared_ssl_context() -> ssl.SSLContext:
-    """进程级共享默认 SSLContext，避免频繁新建 httpx.Client 重复装载 Windows 根证书导致 OpenSSL C 堆持续增长。"""
+    """进程级共享默认 SSLContext，同时融合系统根证书与 certifi CA 链并避免 OpenSSL C 堆持续增长。"""
     global _SSL_CTX_SINGLETON
     ctx = _SSL_CTX_SINGLETON
     if ctx is not None:
         return ctx
     with _SSL_CTX_LOCK:
         if _SSL_CTX_SINGLETON is None:
-            _SSL_CTX_SINGLETON = ssl.create_default_context()
+            built = ssl.create_default_context()
+            try:
+                import certifi
+
+                ca_path = certifi.where()
+                if ca_path and os.path.exists(ca_path):
+                    built.load_verify_locations(cafile=ca_path)
+            except (ImportError, OSError, ssl.SSLError):
+                pass
+            _SSL_CTX_SINGLETON = built
         return _SSL_CTX_SINGLETON
 
 
@@ -60,7 +70,7 @@ def run_hidden_subprocess(
     return subprocess.run(cmd, **kwargs)
 
 BASE_DIR = Path(__file__).resolve().parent
-APP_VERSION = "0.2.1"
+APP_VERSION = "0.3.0"
 BUNDLE_DIR = Path(getattr(sys, "_MEIPASS", BASE_DIR))
 RUNTIME_DIR = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else BASE_DIR
 
@@ -87,9 +97,24 @@ COMMON_PROXY_PROCESSES = [
     "verge-mihomo.exe",
     "Clash for Windows.exe",
     "mihomo-party.exe",
+    "Clash Party.exe",
+    "clash-party.exe",
+    "Clash Nyanpasu.exe",
+    "clash-nyanpasu.exe",
     "FlClash.exe",
     "v2rayN.exe",
     "nekoray.exe",
+    "nekobox.exe",
+    "nekobox_core.exe",
+    "Hiddify.exe",
+    "HiddifyCli.exe",
+    "GUI.for.SingBox.exe",
+    "sing-box.exe",
+    "Shadowsocks.exe",
+    "ShadowsocksR-dotnet4.0.exe",
+    "ShadowsocksR.exe",
+    "Karing.exe",
+    "karingService.exe",
     "WattToolkit.exe",
     "Steam++.exe",
 ]
@@ -729,3 +754,20 @@ def save_server_port(
             except OSError:
                 pass
     return valid
+
+
+_USER_WIN_PATH_RE = re.compile(r"(?i)(?:[A-Za-z]:)?[\\/]+Users[\\/][^\\/]+")
+_USER_POSIX_PATH_RE = re.compile(r"/(?:Users|home)/[^/]+")
+
+
+def mask_sensitive_path(raw_path: str) -> str:
+    """对路径中的本机用户名做脱敏替换，避免导出真实用户目录。"""
+    s = str(raw_path or "").strip()
+    return _USER_POSIX_PATH_RE.sub("~", _USER_WIN_PATH_RE.sub("%USERPROFILE%", s)) if s else ""
+
+
+def load_catalog_json(filename: str) -> dict[str, Any]:
+    """统一加载 catalog/ 下的只读声明式规则表（兼容 PyInstaller _MEIPASS 路径）。"""
+    cand = BUNDLE_DIR / "catalog" / filename
+    path = cand if cand.exists() else BASE_DIR / "catalog" / filename
+    return json.loads(path.read_text(encoding="utf-8"))

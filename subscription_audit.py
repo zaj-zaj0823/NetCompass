@@ -26,6 +26,7 @@ except ImportError:
 from app_store import AppRuleStore
 from config import BACKUP_DIR, detect_known_client_configs
 from net_probe import mask_user_path
+from sub_audit_rules import _is_exposed_controller, maybe_audit_singbox_json
 
 _MAX_SUBSCRIPTION_YAML_BYTES = 2 * 1024 * 1024
 
@@ -122,7 +123,7 @@ def render_override_js(
     fakeip_flag = "true" if include_fake_ip_fix else "false"
 
     return (
-        "// NetCompass · 网罗盘 动态覆写脚本 (v0.2.1)\n"
+        "// NetCompass · 网罗盘 动态覆写脚本 (v0.3.0)\n"
         "// 适用客户端：Clash Verge Rev（全局扩展脚本）/ Clash Party·Mihomo Party（覆写）/ FlClash\n"
         f"// 本机面板内嵌地址：http://127.0.0.1:{int(server_port)}/embed\n"
         "// 特性：安全前置注入直连/代理规则 + 智能识别主代理组（兼容 MATCH 回退与空组保护）+ 补全防断网 fake-ip-filter\n\n"
@@ -189,9 +190,12 @@ def audit_subscription_yaml(raw_yaml_text: str) -> dict[str, Any]:
     """纯本地离线静态体检 Clash / Mihomo 订阅 YAML（绝不联网、绝不落盘、绝不回显节点密码/UUID/地址）。"""
     text = str(raw_yaml_text or "")
     if not text.strip():
-        raise ValueError("请粘贴或拖入 Clash / Mihomo 订阅 YAML 配置内容")
+        raise ValueError("请粘贴或拖入 Clash / Mihomo 订阅 YAML 或 sing-box JSON 配置内容")
     if len(text.encode("utf-8", errors="ignore")) > _MAX_SUBSCRIPTION_YAML_BYTES:
         raise ValueError("订阅配置超过 2 MB 安全上限，请先裁减后再离线体检")
+    sb_res = maybe_audit_singbox_json(text)
+    if sb_res is not None:
+        return sb_res
     if yaml is None:
         raise RuntimeError("当前环境缺少 PyYAML，无法解析订阅 YAML")
 
@@ -249,7 +253,7 @@ def audit_subscription_yaml(raw_yaml_text: str) -> dict[str, Any]:
     # 2. external-controller 暴露公网/局域网且无 secret 安全风险
     ext_ctrl = str(parsed.get("external-controller") or "").strip()
     has_secret = bool(str(parsed.get("secret") or "").strip())
-    if ext_ctrl and (ext_ctrl.startswith("0.0.0.0:") or ext_ctrl.startswith("[::]:") or ext_ctrl.startswith(":")) and not has_secret:
+    if _is_exposed_controller(ext_ctrl) and not has_secret:
         issues.append(
             {
                 "code": "EXPOSED_CONTROLLER_NO_SECRET",
@@ -267,9 +271,12 @@ def audit_subscription_yaml(raw_yaml_text: str) -> dict[str, Any]:
     filter_low = {str(x).strip().lower() for x in raw_filters if str(x).strip()}
     missing_filters: list[str] = []
     if enhanced_mode == "fake-ip":
+        has_geosite_private = "geosite:private" in filter_low
         for req_f in ("*.lan", "*.local", "+.msftconnecttest.com", "+.msftncsi.com", "+.edu.cn"):
-            alt = req_f.replace("+.", "*.")
-            if req_f.lower() not in filter_low and alt.lower() not in filter_low:
+            if has_geosite_private and req_f in ("*.lan", "*.local"):
+                continue
+            alts = {req_f.lower(), req_f.replace("+.", "*.").lower(), req_f.replace("*.", "+.").lower()}
+            if not (alts & filter_low):
                 missing_filters.append(req_f)
         if missing_filters:
             issues.append(
@@ -299,6 +306,8 @@ def audit_subscription_yaml(raw_yaml_text: str) -> dict[str, Any]:
         )
     elif dns_enable:
         nameservers = [str(x).strip() for x in (dns_cfg.get("nameserver") if isinstance(dns_cfg.get("nameserver"), list) else []) if str(x).strip()]
+        fallback_ns = [str(x).strip() for x in (dns_cfg.get("fallback") if isinstance(dns_cfg.get("fallback"), list) else []) if str(x).strip()]
+        proxy_srv_ns = [str(x).strip() for x in (dns_cfg.get("proxy-server-nameserver") if isinstance(dns_cfg.get("proxy-server-nameserver"), list) else []) if str(x).strip()]
         default_ns = [str(x).strip() for x in (dns_cfg.get("default-nameserver") if isinstance(dns_cfg.get("default-nameserver"), list) else []) if str(x).strip()]
         if not nameservers:
             issues.append(
@@ -336,7 +345,7 @@ def audit_subscription_yaml(raw_yaml_text: str) -> dict[str, Any]:
                 "://" in ns
                 and not ns.lower().startswith(("dhcp://", "rcode://"))
                 and not _is_ip_literal(_extract_dns_host(ns))
-                for ns in nameservers
+                for ns in (*nameservers, *fallback_ns, *proxy_srv_ns)
             )
             has_ip_bootstrap = any(
                 dn.lower() == "system"
@@ -435,7 +444,7 @@ def audit_subscription_yaml(raw_yaml_text: str) -> dict[str, Any]:
 
     # 5. 规则完整性、无效策略组/规则集引用与宽泛误伤检测
     rule_strs = [str(r).strip() for r in rules if str(r).strip()]
-    has_match = any(r.upper().startswith("MATCH,") or r.upper().startswith("FINAL,") for r in rule_strs)
+    has_match = any(r.split(",", 1)[0].strip().upper() in ("MATCH", "FINAL") for r in rule_strs)
     if rule_strs and not has_match:
         issues.append(
             {
@@ -494,14 +503,26 @@ def audit_subscription_yaml(raw_yaml_text: str) -> dict[str, Any]:
                 }
             )
 
+    _direct_risk_domains = (
+        "steampowered.com", "steamcommunity.com", "github.com", "openai.com",
+        "anthropic.com", "claude.ai", "cursor.sh", "huggingface.co", "discord.com", "googleapis.com",
+    )
+
     def _is_broad_direct_risk(rule_line: str) -> bool:
-        if not rule_line.upper().endswith(",DIRECT"):
+        parts = [p.strip().lower() for p in rule_line.split(",") if p.strip()]
+        while len(parts) > 2 and parts[-1] in ("no-resolve", "src"):
+            parts.pop()
+        if len(parts) < 3 or parts[-1] != "direct":
             return False
-        low = rule_line.lower()
-        # DOMAIN,api.steampowered.com,DIRECT 为精准端点直连，不误报；但宽泛 DOMAIN-SUFFIX,steampowered.com 或商店/社区/openai/github 误直连需预警
-        if low.startswith("domain,api.steampowered.com,"):
+        rtype, payload = parts[0], parts[1]
+        # DOMAIN,api.steampowered.com,DIRECT 为精准端点直连，不误报；*.googleapis.cn 等国内域名也不误报
+        if rtype == "domain" and payload == "api.steampowered.com":
             return False
-        return any(tok in low for tok in (",com,", ",org,", ",net,", "steampowered.com", "steamcommunity.com", "openai", "github.com"))
+        if payload in ("com", "org", "net"):
+            return True
+        if "openai" in payload and not payload.endswith(".cn"):
+            return True
+        return any(payload == d or payload.endswith("." + d) for d in _direct_risk_domains)
 
     broad_direct = [r for r in rule_strs if _is_broad_direct_risk(r)]
     if broad_direct:

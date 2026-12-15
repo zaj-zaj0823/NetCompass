@@ -1347,6 +1347,42 @@ class TestRobustnessIntervals(unittest.TestCase):
             self.assertIn("ORPHAN_PROXY", edge_codes)
             self.assertIn("CLIENT_CONFIG_DRIFT", edge_codes)
 
+    def test_17_t16_closure_module_budgets_and_cross_module_boundaries(self) -> None:
+        """T16 收官审计：校验 T03–T15 模块行数上限、共享脱敏一致性与跨模块边界输入。"""
+        from config import mask_sensitive_path as cfg_mask
+        from dev_env_audit import mask_sensitive_path as dev_mask
+        from enterprise_net import mask_sensitive_path as ent_mask
+        from i18n_cli import normalize_lang
+        from mcp_server import handle_mcp_message
+        from report_diff import diff_reports
+        from report_export import export_report
+
+        bounded_modules = (
+            "causal_engine.py", "client_adapters.py", "dev_env_audit.py", "enterprise_net.py",
+            "error_kb.py", "i18n_cli.py", "mcp_server.py", "net_advanced_probes.py",
+            "report_diff.py", "report_export.py", "sub_audit_rules.py",
+        )
+        for mod_name in bounded_modules:
+            line_cnt = len((IMPL_DIR / mod_name).read_text(encoding="utf-8").splitlines())
+            self.assertLessEqual(line_cnt, 450, f"{mod_name} exceeded 450 lines ({line_cnt})")
+
+        for sample in (r"C:\Users\alice\.ssh\id_rsa", "/home/alice/.config/clash", "/Users/bob/app.json"):
+            self.assertEqual(dev_mask(sample), cfg_mask(sample))
+            self.assertEqual(ent_mask(sample), cfg_mask(sample))
+
+        self.assertEqual(normalize_lang("zh-Hans"), "zh")
+        self.assertEqual(normalize_lang("en_US"), "en")
+        with self.assertRaises(ValueError):
+            normalize_lang("fr-FR")
+
+        diff_clamped = diff_reports({"issues": [], "endpoints": []}, {"issues": [], "endpoints": []}, top_n=999)
+        self.assertEqual(diff_clamped["verdict"], "unchanged")
+        with self.assertRaises(ValueError):
+            export_report({"issues": []}, fmt="xml", lang="en")
+
+        self.assertEqual(handle_mcp_message({"jsonrpc": "2.0", "id": True, "method": "ping"})["error"]["code"], -32600)
+        self.assertEqual(handle_mcp_message(["not", "a", "dict"])["error"]["code"], -32600)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

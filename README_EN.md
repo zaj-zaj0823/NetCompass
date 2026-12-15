@@ -2,16 +2,16 @@
   <img src="./static/netcompass-logo.png" width="96" height="96" alt="NetCompass Logo" />
 </p>
 
-<h1 align="center">NetCompass v0.2.1</h1>
-<p align="center"><strong>Intelligent Windows Proxy Diagnostic Console &amp; Clash / Mihomo Ecosystem Companion Cockpit</strong></p>
+<h1 align="center">NetCompass v0.3.0</h1>
+<p align="center"><strong>Intelligent Windows Proxy Diagnostic Console &amp; Clash / Mihomo / sing-box Companion Cockpit</strong></p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-0.2.1-1b6b42?style=flat-square" alt="Version 0.2.1" />
+  <img src="https://img.shields.io/badge/Version-0.3.0-1b6b42?style=flat-square" alt="Version 0.3.0" />
   <img src="https://img.shields.io/badge/Clash%20%2F%20Mihomo-Named%20Pipe%20%2B%20Embed-0e7490?style=flat-square" alt="Clash Mihomo Native Bridge" />
   <img src="https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0078D6?style=flat-square" alt="Windows 10/11" />
   <img src="https://img.shields.io/badge/Python-3.10%2B-3776AB?style=flat-square" alt="Python 3.10+" />
   <img src="https://img.shields.io/badge/CSP-script--src%20'self'-2b7a78?style=flat-square" alt="Strict CSP" />
-  <img src="https://img.shields.io/badge/MCP-7%20Read--Only%20Tools-6f42c1?style=flat-square" alt="Read-Only MCP" />
+  <img src="https://img.shields.io/badge/MCP-11%20Read--Only%20Tools-6f42c1?style=flat-square" alt="Read-Only MCP" />
   <img src="https://img.shields.io/badge/License-MIT-blue?style=flat-square" alt="MIT License" />
 </p>
 
@@ -52,10 +52,10 @@ Without bundling any proxy kernel, requesting UAC/Admin elevation, or scanning p
 
 1. **Layer 0 · Physical NIC & Gateway Layer**: Inspects active adapters, IPv4/IPv6 gateways, and system DNS to flag multi-gateway conflicts (`MULTI_GATEWAY_CONFLICT`) and IPv6 blackhole stalls (`IPV6_BLACKHOLE_RISK`).
 2. **Layer 1 · WinINet System Proxy & Bypass Layer**: Checks `WinINet` orphan proxy switches, dead PAC URLs, and WPAD AutoDetect (`WPAD_AUTO_DETECT_ON`), performs `eval`-free static PAC routing estimates, previews full `ProxyOverride` rules, and supports custom campus/enterprise bypass rule appends.
-3. **Layer 2 · WinHTTP / DNS / Hosts / TLS CA Layer**: Checks `WinHTTP` service proxy, stale Fake-IP DNS entries (`198.18.x.x` / `STALE_FAKE_IP_DNS`, non-admin one-click `ipconfig /flushdns`), Hosts overrides, and broken `SSL_CERT_FILE` / `NODE_EXTRA_CA_CERTS` paths (`CA_ENV_CONFLICT`).
-4. **Layer 3 · Shell Env & Dev Tool Layer**: Detects dangling `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` env vars and dead global `git` / `~/.npmrc` proxy configs (`DEAD_DEV_TOOL_PROXY`), and generates copyable PowerShell / CMD / Git Bash snippets.
-5. **Layer 4 · Port Auto-Discovery, TUN & Client Runtime Layer**: Concurrently discovers live local proxy ports (`7890/7897/7898/7891/10808/10809/2080/17890/1080/20171`), flags `PROXY_PORT_MISMATCH` with one-click safety-gated repointing, detects `WattToolkit / Steam++` conflicts and TUN + system-proxy overlap, and inspects live Clash/Mihomo runtime mode (`CLIENT_RUNTIME_MODE_MISMATCH`).
-6. **Layer 5 · End-to-End App Probing Layer**: Ships with **7 initialized adapters** (`Steam`, `GitHub & CN Mirrors`, `AI APIs`, `Discord / Epic`, `Overseas AI Agents`, `Overseas Services`, `Domestic Base`) using TTFB probes with automatic retry-on-failure stability grading.
+3. **Layer 2 · WinHTTP / DNS / Hosts / TLS CA / Firewall & UWP Layer**: Checks `WinHTTP` service proxy, stale Fake-IP DNS entries (`198.18.x.x` / `STALE_FAKE_IP_DNS`, non-admin one-click `ipconfig /flushdns`), Hosts overrides, corporate SSL CA & `REQUESTS_CA_BUNDLE` / `SSL_CERT_FILE` / `NODE_EXTRA_CA_CERTS` conflicts (`CA_ENV_CONFLICT`), plus read-only Windows Firewall profile & UWP/Store `CheckNetIsolation` loopback checks.
+4. **Layer 3 · Shell Env & Dev Toolchain Audit Layer**: Read-only audit across `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` and `uv`, `pip`, `conda`, `cargo`, `go`, `npm`, `yarn`, `pnpm`, `Gradle`, `Maven`, and `~/.docker/config.json` for dead proxies, mirror conflicts, and broken certs, with copyable PowerShell 7 / Git Bash / WSL2 / VS Code / JetBrains / Docker Desktop templates.
+5. **Layer 4 · Port Auto-Discovery, VPN/TUN Boundary & UDP/QUIC/MTU Layer**: Concurrently discovers live local proxy ports, distinguishes multi-VPN adapters (WireGuard / Tailscale / ZeroTier / OpenVPN / AnyConnect / EasyConnect) from proxy TUN overlap, flags `PROXY_PORT_MISMATCH`, inspects live Clash/Mihomo runtime mode, and runs bounded non-admin UDP/QUIC & PMTU blackhole probes.
+6. **Layer 5 · Multi-Scenario Profiles & Weighted Multi-Root-Cause Probing**: Ships **5 built-in profiles** (`generic_dev`, `steam_pubg`, `campus_edu`, `ai_coding_ide`, `overseas_gaming`) and expanded app catalog adapters using TTFB probes, retry-on-failure stability grading, and **weighted concurrent multi-root-cause convergence**.
 
 ---
 
@@ -65,7 +65,7 @@ Vendor-neutral, zero commercial provider lock-in, and 100% loopback (`127.0.0.1`
 
 1. **Win32 Named Pipe + Loopback HTTP Kernel Cockpit (`kernel_bridge.py`)**: Auto-discovers `\\.\pipe\verge-mihomo`, `MihomoParty*`, `ClashParty*`, `FlClash*`, `clash-nyanpasu*`, and loopback controllers; supports concurrent group delay speedtesting with one-click fastest-node switch, `Rule / Global / Direct` mode switching, live `/connections` + `/rules` Rule-Hit X-Ray (with one-click `🔍` jump from any Overview endpoint row), and Fake-IP (`198.18.0.0/15`) tagging.
 2. **Compact `/embed` View, Live Local Rule-Providers (`/providers/*`) & Tray Shortcuts**: Embed `http://127.0.0.1:8766/embed?theme=dark` inside client webviews (scoped `frame-ancestors` including Windows Tauri v2 `http(s)://tauri.localhost`, while `/` enforces `X-Frame-Options: DENY`), subscribe to `/providers/direct.yaml`, `/providers/proxy.yaml`, or hardened `/providers/override.js` (smart selector + `MATCH` fallback + empty-group crash guard), or use the pure-Win32 system tray for one-click background health scan, non-admin DNS flush, and `/embed` URL copy.
-3. **100% Offline Subscription YAML Auditor (`subscription_audit.py`) & 7-Tool Read-Only MCP (`--mcp`)**: Drag & drop or paste YAML (<=2 MB) for **12 deep static checks** (3-color DFS circular proxy-group detection, empty proxy groups, missing `rule-providers` in `RULE-SET`, exposed `0.0.0.0` controller, missing `fake-ip-filter`, `tun` + `dns: false`, DoH bootstrap deadlock without IP `default-nameserver`, overseas-only DNS without CN policy, undefined rule proxy-group refs, duplicate nodes/ports, missing `MATCH`, Steam mis-routing) with a clean single-block Merge fix patch and zero credential/IP echo; exposes `inspect_clash_kernel`, `inspect_clash_rule_hits`, and `audit_clash_subscription` alongside 4 core diagnostic tools over read-only MCP stdio.
+3. **100% Offline Config Auditor (Clash YAML + sing-box JSON) & 11-Tool Read-Only MCP (`--mcp`)**: Drag & drop or paste Clash YAML or `sing-box` JSON (<=2 MB) for deep static checks (3-color DFS circular proxy-group detection, `sing-box` DNS detour loops, TUN `auto_route` conflicts, missing `sniff`, dangling `detour`/`rule_set`, 1.11+ `endpoints` & 1.12+ `domain_resolver`, exposed `0.0.0.0` controllers, plaintext secret locations) with zero credential/IP echo; exposes **11 read-only MCP tools** (`diagnose_windows_network`, `match_network_error`, `generate_bypass_patch`, `inspect_process_route`, `inspect_clash_kernel`, `inspect_clash_rule_hits`, `audit_clash_subscription`, `diff_diagnostic_reports`, `inspect_dev_env_proxies`, `audit_singbox_config`, `explain_network_symptom`).
 
 ---
 
@@ -105,13 +105,16 @@ pip install -r requirements.txt
 python app.py
 ```
 
-### CLI & MCP Usage (Read-Only, Zero Disk Writes)
+### CLI, Report Diff, Bilingual Export & MCP Usage (Read-Only, Zero Disk Writes)
 
 ```powershell
 python app.py --version
 python app.py --list-apps
+python app.py --list-profiles
 python app.py --cli --apps steam,github_dev --deep
-python app.py --cli --profile generic_dev --json --exit-code
+python app.py --cli --profile campus_edu --format markdown --lang en --quiet
+python app.py --cli --profile generic_dev --format sarif --exit-code
+python app.py --diff before.json after.json --lang en
 python app.py --mcp
 python app.py --no-browser --no-tray
 ```

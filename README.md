@@ -2,16 +2,16 @@
   <img src="./static/netcompass-logo.png" width="96" height="96" alt="NetCompass · 网罗盘 Logo" />
 </p>
 
-<h1 align="center">NetCompass · 网罗盘 v0.2.1</h1>
-<p align="center"><strong>Windows 代理与多应用智能网络诊断修复台 · Clash / Mihomo 生态原生联动驾驶舱</strong></p>
+<h1 align="center">NetCompass · 网罗盘 v0.3.0</h1>
+<p align="center"><strong>Windows 代理与多应用智能网络诊断修复台 · Clash / Mihomo / sing-box 生态原生联动驾驶舱</strong></p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-0.2.1-1b6b42?style=flat-square" alt="Version 0.2.1" />
+  <img src="https://img.shields.io/badge/Version-0.3.0-1b6b42?style=flat-square" alt="Version 0.3.0" />
   <img src="https://img.shields.io/badge/Clash%20%2F%20Mihomo-Named%20Pipe%20%2B%20Embed-0e7490?style=flat-square" alt="Clash Mihomo Native Bridge" />
   <img src="https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0078D6?style=flat-square" alt="Windows 10/11" />
   <img src="https://img.shields.io/badge/Python-3.10%2B-3776AB?style=flat-square" alt="Python 3.10+" />
   <img src="https://img.shields.io/badge/CSP-script--src%20'self'-2b7a78?style=flat-square" alt="Strict CSP" />
-  <img src="https://img.shields.io/badge/MCP-7%20Read--Only%20Tools-6f42c1?style=flat-square" alt="Read-Only MCP" />
+  <img src="https://img.shields.io/badge/MCP-11%20Read--Only%20Tools-6f42c1?style=flat-square" alt="Read-Only MCP" />
   <img src="https://img.shields.io/badge/License-MIT-blue?style=flat-square" alt="MIT License" />
 </p>
 
@@ -74,10 +74,10 @@ flowchart LR
 
 1. **Layer 0 · 物理网卡与网关层**：检查活动物理网卡、IPv4/IPv6 默认网关与系统 DNS，识别双默认网关跳变（`MULTI_GATEWAY_CONFLICT`）与 IPv6 黑洞超时（`IPV6_BLACKHOLE_RISK`）。
 2. **Layer 1 · WinINet 系统代理与直连白名单层**：检查 `WinINet` 孤儿开关、死 PAC 脚本、WPAD 自动检测（`WPAD_AUTO_DETECT_ON`），支持无 `eval` 静态 PAC 路由估算、只读预览完整 `ProxyOverride` 标签及自定义企业/校园网直连白名单追加。
-3. **Layer 2 · WinHTTP / DNS / Hosts / TLS 证书层**：检查后台 `WinHTTP` 服务代理、虚拟网卡关闭后残留的 `198.18.x.x` Fake-IP 缓存（`STALE_FAKE_IP_DNS`，免管理员一键 `ipconfig /flushdns`）、Hosts 静态映射冲突与失效 `SSL_CERT_FILE` / `NODE_EXTRA_CA_CERTS` 证书环境变量（`CA_ENV_CONFLICT`）。
-4. **Layer 3 · 命令行环境变量与开发工具层**：识别用户环境变量 `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` 及全局 `git` / `~/.npmrc` 死端口（`DEAD_DEV_TOOL_PROXY`），生成 PowerShell / CMD / Git Bash 常用配置命令。
-5. **Layer 4 · 代理端口自动发现、TUN 与客户端运行态层**：并发扫描本机常见代理端口（`7890/7897/7898/7891/10808/10809/2080/17890/1080/20171`），自动识别 **系统代理端口错配（`PROXY_PORT_MISMATCH`）** 并支持一键改指存活端口；检测 `WattToolkit / Steam++` 双劫持、TUN 并存、Clash / Mihomo 内存运行态（`CLIENT_RUNTIME_MODE_MISMATCH`）及客户端磁盘配置漂移。
-6. **Layer 5 · 多应用端到端实测层**：默认内置 **7 大通用场景适配器**（Steam、GitHub 与国内镜像、AI 接口、Discord / Epic、海外 AI Agent、常见海外服务、基础国内连通），采用 TTFB 首包响应 + 失败自动复核稳定性分级，明确区分「稳定畅通 / 偶发波动 / 拥堵 / 确认不可达」。
+3. **Layer 2 · WinHTTP / DNS / Hosts / TLS 证书 / 防火墙与 UWP 层**：检查后台 `WinHTTP` 服务代理、残留 `198.18.x.x` Fake-IP 缓存（`STALE_FAKE_IP_DNS`，免管理员一键 `ipconfig /flushdns`）、Hosts 映射冲突、企业根证书与 `SSL_CERT_FILE` / `NODE_EXTRA_CA_CERTS` 环境变量冲突（`CA_ENV_CONFLICT`），以及非管理员只读检查 Windows 防火墙状态与 UWP / Microsoft Store 回环豁免。
+4. **Layer 3 · 命令行环境变量与开发工具链审计层**：全面只读审计 `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` 及 `uv`、`pip`、`conda`、`cargo`、`go`、`npm`、`yarn`、`pnpm`、`Gradle`、`Maven`、`Docker` 配置中的死代理、镜像冲突与失效证书路径，一键生成 PowerShell 7 / Git Bash / WSL2 / VS Code / JetBrains / Docker Desktop 只读配置模板与沙盒 `.bat`。
+5. **Layer 4 · 代理端口自动发现、TUN/VPN 冲突与客户端运行态层**：并发扫描本机常见代理端口，识别多 VPN（WireGuard / Tailscale / ZeroTier / OpenVPN / AnyConnect / EasyConnect）与代理 TUN 边界冲突、系统代理端口错配（`PROXY_PORT_MISMATCH`）、`WattToolkit / Steam++` 双劫持及 Clash / Mihomo 内存运行态；支持有界限时 UDP / QUIC 与 PMTU 黑洞只读探针。
+6. **Layer 5 · 多场景配置包与多应用端到端实测层**：内置 **5 套场景配置包**（`generic_dev`、`steam_pubg`、`campus_edu`、`ai_coding_ide`、`overseas_gaming`）与扩展应用目录（Steam / Xbox / Riot / Ubisoft / EA / Battle.net / JetBrains / Cursor / Docker / HuggingFace 等），采用 TTFB + 重试稳定性分级与**加权多根因并发收敛引擎**。
 
 ---
 
@@ -91,10 +91,10 @@ flowchart LR
 2. **`/embed` 客户端内嵌面板 + 本机活规则源 `/providers/*`**：
    - 开放专用于客户端内嵌的紧凑页面 `http://127.0.0.1:8766/embed?theme=dark`（仅允许 `127.0.0.1` / `localhost` / `tauri://localhost` / Windows Tauri v2 `http(s)://tauri.localhost` 嵌入，主页 `/` 仍严格保持 `X-Frame-Options: DENY`），右键系统托盘即可一键复制内嵌地址、后台快速体检播报健康分或免管理员刷新 DNS。
    - 实时对外吐出与 NetCompass 应用分流同步的 `/providers/direct.yaml`、`/providers/proxy.yaml` 活规则源及智能主策略组识别的动态覆写脚本 `/providers/override.js`（空策略组安全保护）；附带社区独立插件包 [`integrations/netcompass-override.js`](./integrations/netcompass-override.js) 与白名单安全安装器（支持 Dry-Run 预览与覆盖前自动备份/一键还原）。
-3. **100% 离线内存订阅 YAML 体检器（`subscription_audit.py`）**：
-   - 支持拖入本地 `.yaml/.yml` 文件或粘贴文本（<=2 MB），纯内存 `yaml.safe_load` 静态排查 **12 类高发雷区**（三色 DFS 策略组循环引用、空策略组、`RULE-SET` 引用未定义 `rule-providers`、`0.0.0.0` 无密控制器、缺失核心 `fake-ip-filter`、`tun` 与 `dns: false` 冲突、DoH 缺纯 IP `default-nameserver` 自举死锁、全海外 DNS 缺国内策略、规则引用不存在策略组、`port/mixed-port` 重叠、重名节点、缺失 `MATCH` 与 Steam 误直连），输出健康分与单一无重复键 `Merge` 修复补丁，**零节点密码/UUID/服务器 IP 回显、绝不联网上传**。
-4. **7 工具只读 MCP Server（`--mcp`）**：
-   - 除 6 层网络诊断、报错匹配、补丁生成与进程路由外，新增 `inspect_clash_kernel`、`inspect_clash_rule_hits`、`audit_clash_subscription` 3 个只读工具，让 Cursor / Claude Code / Codex / Antigravity 直接端到端定位系统代理与 Clash 订阅规则问题。
+3. **100% 离线内存配置体检器（Clash YAML + sing-box JSON）**：
+   - 支持拖入本地 `.yaml/.yml/.json` 文件或粘贴文本（<=2 MB），纯内存静态排查 Clash/Mihomo（12 类高发雷区）与 `sing-box` JSON（DNS detour 回环、TUN `auto_route` 冲突、缺失 `sniff`、悬空 `detour`/`rule_set`、1.11+ `endpoints` / 1.12+ `domain_resolver`、暴露 `clash_api` 与明文凭据定位），输出健康分与修复建议，**零节点密码/UUID/服务器 IP 回显、绝不联网上传**。
+4. **11 工具只读 MCP Server（`--mcp`）**：
+   - 覆盖 6 层网络诊断、报错匹配（`explain_network_symptom`）、多客户端补丁与 Shell/IDE 模板生成、进程路由、Clash 内核/规则命中/YAML 审计、`sing-box` JSON 审计（`audit_singbox_config`）、Layer 3 开发工具链审计（`inspect_dev_env_proxies`）与报告前后对比（`diff_diagnostic_reports`）。
 
 ---
 
@@ -152,13 +152,16 @@ python app.py
 
 默认打开 `http://127.0.0.1:8766/`（端口被占用时自动顺延空闲端口，支持在网页第 3 页热切换并持久化）。
 
-### 命令行 CLI 与 MCP 模式（零落盘只读）
+### 命令行 CLI、报告对比与 MCP 模式（零落盘只读）
 
 ```powershell
 python app.py --version
 python app.py --list-apps
+python app.py --list-profiles
 python app.py --cli --apps steam,github_dev --deep
-python app.py --cli --profile generic_dev --json --exit-code
+python app.py --cli --profile campus_edu --format markdown --lang en --quiet
+python app.py --cli --profile generic_dev --format sarif --exit-code
+python app.py --diff before.json after.json --lang zh
 python app.py --mcp
 python app.py --no-browser --no-tray
 ```

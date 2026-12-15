@@ -12,6 +12,10 @@ from urllib.parse import urlparse
 import httpx
 
 from config import shared_ssl_context
+from error_kb import (
+    build_context_symptom_diagnosis as _build_context_symptom_diagnosis,
+    match_error_text,
+)
 
 _FAKE_IP_NET = ipaddress.ip_network("198.18.0.0/15")
 _MAX_AI_BODY_BYTES = 2 * 1024 * 1024
@@ -379,6 +383,14 @@ def _plain_issue_sentence(issue: dict[str, Any]) -> str:
         "PROXY_NODE_UNREACHABLE": "代理软件的本地端口虽然开着，但你当前选中的海外节点实际连不通目标网站，需要去代理软件里换个可用节点。",
         "ENDPOINT_UNSTABLE": "有部分网站刚才测速时出现偶发丢包或延迟非常高，网络正在波动或节点拥堵。",
         "CAPTIVE_PORTAL_DETECTED": "当前 Wi-Fi / 校园网正在强制跳转网页登录认证（Captive Portal），在浏览器完成登录放行前所有直连与代理节点都会被拦截。",
+        "DEV_ENV_PROXY_CONFLICT": "开发工具（uv / pip / conda / cargo / go / Gradle / Maven）自己的配置文件里残留了已失效的旧代理端口，相关终端命令会一直超时报错。",
+        "DEV_ENV_MIRROR_CERT_CONFLICT": "开发工具配置了已废弃的镜像源、明文 HTTP 源或失效证书路径，容易导致装包或拉取依赖失败。",
+        "ENTERPRISE_CA_CONFLICT": "企业 SSL 审查根证书或抓包代理证书环境变量存在单证书覆盖或混用冲突，可能导致命令行工具报 SSL 校验失败。",
+        "VPN_TUNNEL_SPLIT_CONFLICT": "检测到多个 VPN 隧道并存，或企业/组网 VPN 与本地代理同时启用，容易引发内网流量绕路或路由打架。",
+        "WINDOWS_FIREWALL_BLOCK_RISK": "Windows 防火墙当前活动配置档设置了默认阻止出站或始终阻止入站，可能拦截代理内核、游戏联机或语音打洞。",
+        "UWP_LOOPBACK_BLOCKED": "系统代理开着本机回环但未开虚拟网卡，而微软商店 / Xbox 等商店应用缺少本机回环放行权限，会被系统沙盒拦住报无网络。",
+        "MTU_BLACKHOLE_RISK": "检测到路径 MTU 分片黑洞或虚拟隧道网卡 MTU 偏高，游戏或语音大包容易在半路被丢弃导致掉线卡顿。",
+        "UDP_QUIC_BLOCKED": "检测到 UDP 语音打洞、QUIC (UDP 443) 或 UDP 域名查询受阻，普通 HTTP 系统代理不转发 UDP，需要开启虚拟网卡或 UDP 转发。",
     }
     if code in mapping:
         return mapping[code]
@@ -387,11 +399,39 @@ def _plain_issue_sentence(issue: dict[str, Any]) -> str:
     return f"{issue.get('title', '')}（{issue.get('detail', '')}）"
 
 
+_MANUAL_NOTE_RULES: tuple[tuple[tuple[str, ...], str], ...] = (
+    (("PROXY_NODE_UNREACHABLE", "ENDPOINT_UNSTABLE"), "打开你的代理软件，换一个延迟更低、稳定的地区节点，然后回首页点击该行右侧「复测」或重新体检。"),
+    (("CAPTIVE_PORTAL_DETECTED",), "先在浏览器打开任意普通网页完成校园网或公共 Wi-Fi 登录认证，放行后再开启代理。"),
+    (("ORPHAN_WINHTTP",), "以管理员身份打开命令行运行 `netsh winhttp reset proxy`，清除后台服务里残留的死代理地址。"),
+    (("CLIENT_RUNTIME_MODE_MISMATCH",), "在代理软件主界面把代理模式切回「规则分流 (Rule)」，避免全部流量被强制全局或直连。"),
+    (("WATT_TOOLKIT_CONFLICT",), "不要同时开启 Watt Toolkit (Steam++) 和其它代理软件，保留其中一个即可避免端口与证书打架。"),
+    (("TUN_AND_SYSPROXY_BOTH_ACTIVE",), "打开你的代理软件，把「系统代理」和「虚拟加速网卡」关掉其中任意一个，不要两个一起开。"),
+    (("MULTI_GATEWAY_CONFLICT",), "如果电脑同时插着网线又连着 Wi-Fi 或手机热点，建议只保留一条主网络，防止出口跳变掉线。"),
+    (("IPV6_BLACKHOLE_RISK",), "当前网络没有 IPv6 出口但收到了 IPv6 解析记录，若网页打开总卡 3~5 秒可在网卡设置里关闭 IPv6 或更换干净 DNS。"),
+    (("MTU_BLACKHOLE_RISK",), "在代理软件或 VPN 虚拟网卡设置中将 MTU 调低到 1380~1420，避免游戏或语音大包分片丢弃。"),
+    (("UDP_QUIC_BLOCKED",), "在代理软件里开启「虚拟网卡」或确认节点支持 UDP 转发，避免游戏语音与联机丢包。"),
+    (("UWP_LOOPBACK_BLOCKED",), "在代理软件中执行「UWP / 微软商店回环解锁」，或改用虚拟网卡模式即可恢复商店与 Xbox 联网。"),
+    (("WINDOWS_FIREWALL_BLOCK_RISK",), "检查 Windows 安全中心的高级防火墙默认出站/入站规则，确保未阻止出站或始终阻止所有入站。"),
+    (("VPN_TUNNEL_SPLIT_CONFLICT",), "只保留一个正在使用的企业/组网 VPN 或本地代理，并把内网网段加入直连绕过名单。"),
+    (("ENTERPRISE_CA_CONFLICT",), "核对环境变量中的企业/抓包根证书是否冲突，避免单一证书文件覆盖整套系统证书库。"),
+    (("DEV_ENV_PROXY_CONFLICT", "DEV_ENV_MIRROR_CERT_CONFLICT"), "按工具只读审计提示备份配置文件后，清理残留死代理端口、更换有效镜像源或修复证书路径。"),
+    (("HOSTS_OVERRIDE_CONFLICT",), "用记事本（管理员）打开系统 hosts 文件，把旧版加速工具留下的过期域名记录注释或删掉。"),
+    (("CLIENT_CONFIG_DRIFT",), "如果你以后重启了代理软件，记得再点一次「一键优化」，防止它把分流规则重新盖掉。"),
+    (("NETWORK_UNREACHABLE_ALL",), "先核查网线/Wi-Fi 是否已连上、电脑右下角系统时间是否准确，以及防火墙是否拦截了出站连接。"),
+    (("STALE_FAKE_IP_DNS",), "如果网页还是偶尔抽风，重启一下电脑或刷新一下本地域名缓存即可。"),
+)
+
+
+def _collect_manual_notes(codes: set[str]) -> list[str]:
+    return [msg for triggers, msg in _MANUAL_NOTE_RULES if any(c in codes for c in triggers)]
+
+
 def build_local_fallback_diagnosis(
     report: dict[str, Any],
     user_question: str = "",
 ) -> str:
-    """无 API Key 时的纯大白话本地专家诊断报告。"""
+    """无 API Key 时的纯大白话本地专家诊断报告（强制脱敏）。"""
+    report = sanitize_payload(report)
     w = report.get("wininet", {})
     clients = report.get("clients", {}).get("active_processes", [])
     issues = report.get("issues", [])
@@ -428,30 +468,7 @@ def build_local_fallback_diagnosis(
     else:
         lines.append("- 当前不需要修改你电脑里的系统开关。")
 
-    codes = {i.get("code") for i in issues}
-    manual_notes: list[str] = []
-    if "PROXY_NODE_UNREACHABLE" in codes or "ENDPOINT_UNSTABLE" in codes:
-        manual_notes.append("打开你的代理软件，换一个延迟更低、稳定的地区节点，然后回首页点击该行右侧「复测」或重新体检。")
-    if "ORPHAN_WINHTTP" in codes:
-        manual_notes.append("以管理员身份打开命令行运行 `netsh winhttp reset proxy`，清除后台服务里残留的死代理地址。")
-    if "CLIENT_RUNTIME_MODE_MISMATCH" in codes:
-        manual_notes.append("在代理软件主界面把代理模式切回「规则分流 (Rule)」，避免全部流量被强制全局或直连。")
-    if "WATT_TOOLKIT_CONFLICT" in codes:
-        manual_notes.append("不要同时开启 Watt Toolkit (Steam++) 和其它代理软件，保留其中一个即可避免端口与证书打架。")
-    if "TUN_AND_SYSPROXY_BOTH_ACTIVE" in codes:
-        manual_notes.append("打开你的代理软件，把「系统代理」和「虚拟网卡 (TUN)」关掉其中任意一个，不要两个一起开。")
-    if "MULTI_GATEWAY_CONFLICT" in codes:
-        manual_notes.append("如果电脑同时插着网线又连着 Wi-Fi 或手机热点，建议只保留一条主网络，防止出口跳变掉线。")
-    if "IPV6_BLACKHOLE_RISK" in codes:
-        manual_notes.append("当前网络没有 IPv6 出口但收到了 IPv6 解析记录，若网页打开总卡 3~5 秒可在网卡设置里关闭 IPv6 或更换干净 DNS。")
-    if "HOSTS_OVERRIDE_CONFLICT" in codes:
-        manual_notes.append("用记事本（管理员）打开系统 hosts 文件，把旧版加速工具留下的过期域名记录注释或删掉。")
-    if "CLIENT_CONFIG_DRIFT" in codes:
-        manual_notes.append("如果你以后重启了代理软件，记得再点一次「一键优化」，防止它把分流规则重新盖掉。")
-    if "NETWORK_UNREACHABLE_ALL" in codes:
-        manual_notes.append("先核查网线/Wi-Fi 是否已连上、电脑右下角系统时间是否准确，以及防火墙是否拦截了出站连接。")
-    if "STALE_FAKE_IP_DNS" in codes:
-        manual_notes.append("如果网页还是偶尔抽风，重启一下电脑或刷新一下本地缓存即可。")
+    manual_notes = _collect_manual_notes({str(i.get("code") or "") for i in issues})
     if not issues and not auto_plan:
         manual_notes.append("如果还是某一个特定游戏/网站连不上，多半是你的节点本身太卡了，可以在代理软件里换个地区节点试试，或者在首页用「临时对比端口」测一下。")
 
@@ -460,8 +477,9 @@ def build_local_fallback_diagnosis(
         for m in manual_notes:
             lines.append(f"- 👉 {m}")
 
-    if user_question.strip():
-        lines.append(f"\n> 关于你刚问的「{user_question.strip()[:100]}」：如果上面还没覆盖到，建议先点击一键自动解决，再用首页「临时对比端口」确认是不是节点本身不通。")
+    safe_q = mask_secret(user_question).strip()[:100]
+    if safe_q:
+        lines.append(f"\n> 关于你刚问的「{safe_q}」：如果上面还没覆盖到，建议先点击一键自动解决，再用首页「临时对比端口」确认是不是节点本身不通。")
     return "\n".join(lines)
 
 
@@ -1040,342 +1058,6 @@ def diagnose_screenshot_with_api_key(
     }
 
 
-_ERROR_PATTERNS: list[dict[str, Any]] = [
-    {
-        "id": "err_proxy_conn_failed",
-        "patterns": (
-            r"ERR_PROXY_CONNECTION_FAILED",
-            r"unable to connect to the proxy server",
-            r"proxyconnectionerror",
-            r"无法连接到代理服务器",
-        ),
-        "title": "电脑系统代理开关残留（指向了一个已关闭的代理端口）",
-        "cause": "代理软件退出后没有把 Windows 系统代理开关关闭，导致浏览器、Steam 等软件一直往死端口发请求。",
-        "suggestion": "先确认是否还开着代理软件；如果没开，直接去「3. 一键安全修复」点击「清理失效的残留代理开关」即可秒恢复。",
-        "action_type": "clear_orphan",
-        "action_label": "去一键清理残留代理开关",
-        "target_tab": "repair",
-    },
-    {
-        "id": "err_git_reset_or_port443",
-        "patterns": (
-            r"Recv failure:\s*Connection was reset",
-            r"Failed to connect to .* port 443",
-            r"schannel:\s*failed to receive",
-            r"OpenSSL SSL_connect:\s*SSL_ERROR_SYSCALL",
-            r"unable to access 'https://github\.com",
-        ),
-        "title": "Git / 终端没有走代理，或代理端口配置不一致",
-        "cause": "Windows 下 Git 默认有时不会自动继承某些代理模式，直连 GitHub 443 端口时会被连接重置或超时。",
-        "suggestion": "去「3. 一键安全修复」复制 Git 代理设置命令（或先在首页“临时对比端口”测一下你代理软件的实际端口，如 7890 / 10808）。",
-        "action_type": "snippets",
-        "action_label": "去复制 Git 代理配置命令",
-        "target_tab": "repair",
-    },
-    {
-        "id": "err_proxy_tunnel_or_env",
-        "patterns": (
-            r"ERR_TUNNEL_CONNECTION_FAILED",
-            r"ProxyError",
-            r"Cannot connect to proxy",
-            r"CONNECT tunnel failed",
-            r"ProxyConnect",
-        ),
-        "title": "命令行环境变量残留死端口，或当前代理节点转发失败",
-        "cause": "pip / uv / conda / 浏览器尝试通过代理建立隧道时失败，常见于环境变量 HTTP_PROXY 指向旧端口，或机场节点暂时不可用。",
-        "suggestion": "先点「安全清理失效环境变量代理」，再到首页用「临时对比端口」确认端口与节点是否畅通。",
-        "action_type": "clear_dead_env",
-        "action_label": "去清理失效环境变量代理",
-        "target_tab": "repair",
-    },
-    {
-        "id": "err_ssl_eof_or_cert",
-        "patterns": (
-            r"SSLEOFError",
-            r"UNEXPECTED_EOF_WHILE_READING",
-            r"CERT_AUTHORITY_INVALID",
-            r"CERTIFICATE_VERIFY_FAILED",
-        ),
-        "title": "HTTPS/TLS 握手异常（常见于直连干扰、系统时间偏差或 TUN/代理冲突）",
-        "cause": "请求在加密握手阶段被意外断开，或者代理工具同时开了系统代理与虚拟网卡造成路由错乱。",
-        "suggestion": "在首页开启“极客详情”并点击「深度测速 + DNS检查」排查是否命中异常节点或双开冲突。",
-        "action_type": "deep_scan",
-        "action_label": "去首页运行深度测速检查",
-        "target_tab": "overview",
-    },
-    {
-        "id": "err_dns_resolve",
-        "patterns": (
-            r"ERR_NAME_NOT_RESOLVED",
-            r"getaddrinfo failed",
-            r"Could not resolve host",
-            r"NameResolutionError",
-        ),
-        "title": "域名 DNS 解析失败（或残留 Fake-IP 缓存）",
-        "cause": "电脑没能把网址翻译成 IP 地址，常见于切换 TUN 虚拟网卡后 DNS 缓存未刷新，或本地网络已断开。",
-        "suggestion": "点击首页「深度测速 + DNS检查」对比本地 DNS 与阿里 DoH 解析结果，并在管理员命令行运行 ipconfig /flushdns。",
-        "action_type": "deep_scan",
-        "action_label": "去首页运行 DoH DNS 检查",
-        "target_tab": "overview",
-    },
-    {
-        "id": "err_steam_pubg_common",
-        "patterns": (
-            r"无网络",
-            r"ERR_CONNECTION_TIMED_OUT",
-            r"活动.*消失|国内活动|country-code",
-        ),
-        "title": "分流白名单缺失或商店域名被误加直连",
-        "cause": "国内测区/API 域名绕远走了海外代理，或者商店主站误走了直连导致超时。",
-        "suggestion": "去「3. 一键安全修复」点击「一键优化系统分流白名单」，或在首页勾选对应游戏后重新体检。",
-        "action_type": "sync_override",
-        "action_label": "去一键优化分流白名单",
-        "target_tab": "repair",
-    },
-    {
-        "id": "err_agent_cli_no_proxy",
-        "patterns": (
-            r"APIConnectionError",
-            r"ConnectTimeout",
-            r"ConnectionRefusedError",
-            r"fetch failed",
-            r"ECONNRESET",
-            r"ETIMEDOUT",
-            r"anthropic|claude|generativelanguage|cursor|openai",
-        ),
-        "title": "海外 AI Agent / CLI 未继承代理开关（或需要 TUN 模式）",
-        "cause": "Claude Code / Codex / Cursor / Antigravity / Node.js 等命令行或桌面 Agent 经常不读取系统 WinINet 开关，直接连海外接口会超时或连接重置。",
-        "suggestion": "1) 去「3. 一键安全修复」复制命令行环境变量注入命令；2) 或在代理软件中开启「虚拟网卡 (TUN)」并关闭普通系统代理；3) 到首页开启「AI Agent 与海外编程助手」适配器实测具体接口。",
-        "action_type": "snippets",
-        "action_label": "去复制终端代理 / 查 Agent",
-        "target_tab": "repair",
-    },
-    {
-        "id": "err_agent_region_blocked",
-        "patterns": (
-            r"unsupported_country",
-            r"User location is not supported",
-            r"not available in your country",
-            r"Request not allowed.*region",
-            r"country_region_unsupported",
-        ),
-        "title": "代理线路地区受限（端口通畅，但当前节点 IP 所在地不被 AI/服务商支持）",
-        "cause": "当前使用的代理节点归属地被 Claude / Gemini / OpenAI 等海外服务封禁（如部分港台/高危数据中心节点）。",
-        "suggestion": "这不是电脑设置错误！请在代理软件里切换到美国、日本或新加坡等受支持地区的干净节点，或用首页「临时对比端口」对比备用端口线路。",
-        "action_type": "overview",
-        "action_label": "去问 AI 或切换对比端口",
-        "target_tab": "ai",
-    },
-]
-
-
-_SYMPTOM_RULES: list[dict[str, Any]] = [
-    {
-        "id": "sym_steam_store",
-        "patterns": (r"steam.*(黑屏|打不开|118|105|102|社区|商店|市场|连不上)", r"(商店|社区|市场).*steam"),
-        "title": "Steam 商店 / 社区打不开或报 -118 / -105",
-        "cause": "Steam 商店和社区需要走稳定的代理通道；如果域名被误放进直连白名单或代理节点失效，就会黑屏/报错。",
-        "suggestion": "先确认白名单没有误伤 store.steampowered.com，并检查当前代理节点能否正常连上 Steam 商店。",
-        "action_type": "sync_override",
-        "action_label": "去检查白名单与 Steam 路线",
-        "target_tab": "repair",
-    },
-    {
-        "id": "sym_cn_slow",
-        "patterns": (r"(国内|b站|bilibili|百度|淘宝|微信|下载|更新).*(慢|卡|绕路|转圈|超时)", r"(开了代理|开了梯子|开加速器).*(变慢|卡)"),
-        "title": "开启代理后国内网站或游戏下载反而变慢",
-        "cause": "常见原因是国内域名或下载 CDN 未加入直连白名单，导致国内流量绕去海外节点转了一圈。",
-        "suggestion": "去「3. 一键安全修复」点击「一键优化系统分流白名单」，并按客户端菜单向导把直连域名同步进代理软件。",
-        "action_type": "sync_override",
-        "action_label": "去一键优化国内直连白名单",
-        "target_tab": "repair",
-    },
-    {
-        "id": "sym_all_offline",
-        "patterns": (r"(关了|退出|重启).*(代理|梯子|加速器).*(断网|上不了网|打不开)", r"(全部|所有).*(网页|软件).*(打不开|连不上|断网)"),
-        "title": "退出代理软件后全机断网或网页打不开",
-        "cause": "典型孤儿系统代理残留（ProxyEnable=1 仍指向已关闭的旧端口）或失效 PAC 脚本未清空。",
-        "suggestion": "直接去「3. 一键安全修复」点击「清理失效的残留代理开关」，若本机有其它存活端口也可一键改指。",
-        "action_type": "clear_orphan",
-        "action_label": "去一键清理残留开关",
-        "target_tab": "repair",
-    },
-    {
-        "id": "sym_ai_ide",
-        "patterns": (r"(cursor|claude|gemini|chatgpt|openai|copilot|antigravity).*(连不上|超时|转圈|报错|地区|不可用|失败)",),
-        "title": "海外 AI 工具 / IDE 编程助手连不上或转圈",
-        "cause": "通常因命令行/Electron 未继承系统代理、节点地区受限（403）或代理模式/环境变量端口冲突。",
-        "suggestion": "在首页切到「🤖 查海外 AI Agent」实测，或去第 3 页使用单进程沙盒启动器与环境变量清理。",
-        "action_type": "overview",
-        "action_label": "去第 3 页配置终端/代理通道",
-        "target_tab": "repair",
-    },
-    {
-        "id": "sym_git_pip_term",
-        "patterns": (r"(git|pip|npm|uv|conda|curl|终端|命令行).*(10054|连不上|超时|报错|失败|ssl)",),
-        "title": "浏览器正常但终端里 git / pip / npm 连不上",
-        "cause": "浏览器走 Windows 系统代理，而终端工具受环境变量 HTTP_PROXY、全局 .gitconfig/.npmrc 死端口或失效 CA 证书变量影响。",
-        "suggestion": "去「3. 一键安全修复」一键清理失效环境变量与 Git/npm 死代理，或直接复制 PowerShell/Git Bash 临时代理命令。",
-        "action_type": "clear_dead_env",
-        "action_label": "去一键清理终端死代理",
-        "target_tab": "repair",
-    },
-]
-
-
-def _build_context_symptom_diagnosis(raw: str, report: dict[str, Any]) -> Optional[dict[str, Any]]:
-    """结合当前实时体检报告，对用户自然语言症状或报错给出上下文精准诊断（免 API Key）。"""
-    issues = list(report.get("issues") or [])
-    by_code = {str(i.get("code") or ""): i for i in issues}
-    causal = report.get("causal") or {}
-    root_cause = causal.get("root_cause") if causal.get("has_root_cause") else None
-    discovered = ((report.get("clients") or {}).get("discovered_proxy_ports") or [])
-    endpoints = list(report.get("endpoints") or [])
-
-    if "PROXY_PORT_MISMATCH" in by_code:
-        iss = by_code["PROXY_PORT_MISMATCH"]
-        best_disc = next((x for x in discovered if x.get("protocol") != "socks5"), discovered[0] if discovered else None)
-        sp = iss.get("suggested_port") or (best_disc["port"] if best_disc else None)
-        if sp:
-            return {
-                "badge": "已结合本机实时体检锁定",
-                "title": f"系统代理端口错配（本机存活端口 127.0.0.1:{sp}）",
-                "detail": f"结合刚刚的体检数据，你的问题与系统代理指着死端口直接相关；同时已自动发现本机 127.0.0.1:{sp} 正在活跃监听，直接一键改指过去即可恢复！",
-                "action_type": "repoint_proxy",
-                "action_arg": str(sp),
-                "action_label": f"⚡ 一键改指到存活端口 {sp}",
-                "target_tab": "repair",
-            }
-    if "ORPHAN_PROXY" in by_code or "ORPHAN_PAC" in by_code or "EMPTY_PROXY_SERVER" in by_code:
-        return {
-            "badge": "已结合本机实时体检锁定",
-            "title": "本机存在失效的残留系统代理开关",
-            "detail": "刚才的体检已确认系统代理总开关指向死端口或失效 PAC，这是导致报错的直接根因，清理后即可恢复。",
-            "action_type": "clear_orphan",
-            "action_arg": "ORPHAN_PROXY",
-            "action_label": "✨ 立即去清理残留代理开关",
-            "target_tab": "repair",
-        }
-    if "DANGEROUS_BYPASS" in by_code:
-        return {
-            "badge": "已结合本机实时体检锁定",
-            "title": "核心海外域名被误加进了直连白名单",
-            "detail": by_code["DANGEROUS_BYPASS"].get("detail") or "商店/海外域名被系统绕过了代理，一键优化白名单即可恢复。",
-            "action_type": "sync_override",
-            "action_arg": "DANGEROUS_BYPASS",
-            "action_label": "✨ 去一键清理误伤白名单",
-            "target_tab": "repair",
-        }
-    if "DEAD_ENV_PROXY" in by_code or "DEAD_DEV_TOOL_PROXY" in by_code or "CA_ENV_CONFLICT" in by_code:
-        code = "DEAD_ENV_PROXY" if "DEAD_ENV_PROXY" in by_code else ("DEAD_DEV_TOOL_PROXY" if "DEAD_DEV_TOOL_PROXY" in by_code else "CA_ENV_CONFLICT")
-        return {
-            "badge": "已结合本机实时体检锁定",
-            "title": by_code[code].get("title", "开发工具/终端代理配置异常"),
-            "detail": by_code[code].get("detail", "检测到终端环境变量或 Git/npm 死代理，清理后重开终端即可恢复。"),
-            "action_type": "clear_dead_env",
-            "action_arg": code,
-            "action_label": "✨ 去一键清理终端配置",
-            "target_tab": "repair",
-        }
-    if "PROXY_NODE_UNREACHABLE" in by_code:
-        extra = f"（本机还发现其它活跃端口：{', '.join(str(x['port']) for x in discovered[:3])}，可点击对比测速）" if discovered else ""
-        return {
-            "badge": "已结合本机实时体检锁定",
-            "title": "系统配置本身没坏，是当前选中的海外代理节点连不上",
-            "detail": f"{by_code['PROXY_NODE_UNREACHABLE'].get('detail', '')}{extra}",
-            "action_type": "deep_scan",
-            "action_arg": "",
-            "action_label": "切换节点后深度复测",
-            "target_tab": "overview",
-        }
-    if root_cause:
-        return {
-            "badge": f"已关联主根因 · {root_cause.get('layer', '')}",
-            "title": str(root_cause.get("title") or "发现可优化主根因"),
-            "detail": str(root_cause.get("explanation") or ""),
-            "action_type": str(root_cause.get("fix_action") or "repair"),
-            "action_arg": str(root_cause.get("code") or ""),
-            "action_label": "优先处理该主根因 →",
-            "target_tab": "repair",
-        }
-    # 若体检全部绿灯，但用户反馈某软件问题，检查是否尚未勾选该软件
-    low = raw.lower()
-    if endpoints and not issues:
-        w = report.get("wininet") or {}
-        if not w.get("proxy_enable") and discovered:
-            best_disc = next((x for x in discovered if x.get("protocol") != "socks5"), discovered[0])
-            sp = best_disc["port"]
-            return {
-                "badge": "智能发现空闲本地代理",
-                "title": f"系统代理目前关闭，但本机 127.0.0.1:{sp} 正在运行代理",
-                "detail": f"你目前处于系统直连状态，但检测到 {best_disc['address']}（{best_disc['hint']}）正在监听。如果你要访问海外服务，可一键开启系统代理指向该端口或先对比测速。",
-                "action_type": "repoint_proxy",
-                "action_arg": str(sp),
-                "action_label": f"⚡ 启用并指向端口 {sp}",
-                "target_tab": "repair",
-            }
-        if any(k in low for k in ("steam", "cursor", "claude", "gemini", "github", "discord")):
-            return {
-                "badge": "结合当前绿灯体检分析",
-                "title": "当前已选软件均通畅，建议核对目标软件是否已加入测速列表",
-                "detail": "本机底层网络开关与已测项目目前健康，建议到第 2 页把报错的软件拖进来单软即测，或切到第 4 页贴截图让 AI 细查。",
-                "action_type": "apps",
-                "action_arg": "",
-                "action_label": "去第 2 页添加并单测该软件",
-                "target_tab": "apps",
-            }
-    return None
-
-
-_COMPILED_MATCH_RULES: tuple[tuple[re.Pattern[str], dict[str, Any]], ...] = tuple(
-    (
-        re.compile("|".join(f"(?:{p.replace('.*', '.{0,120}')})" for p in rule["patterns"]), re.IGNORECASE),
-        rule,
-    )
-    for rule in (*_ERROR_PATTERNS, *_SYMPTOM_RULES)
-)
-
-
-def match_error_text(error_text: str, report: Optional[dict[str, Any]] = None) -> dict[str, Any]:
-    """根据用户粘贴的报错原文或自然语言症状，结合可选实时体检报告 0.1 秒智能定位原因（预编译有界正则防 ReDoS）。"""
-    raw = (error_text or "").strip()[:32768]
-    if not raw:
-        raise ValueError("请先输入报错原文或描述你遇到的网络问题")
-
-    matches: list[dict[str, str]] = []
-    seen_ids: set[str] = set()
-    for compiled_re, rule in _COMPILED_MATCH_RULES:
-        if compiled_re.search(raw):
-            if rule["id"] in seen_ids:
-                continue
-            seen_ids.add(rule["id"])
-            matches.append(
-                {
-                    "id": rule["id"],
-                    "title": rule["title"],
-                    "cause": rule["cause"],
-                    "suggestion": rule["suggestion"],
-                    "action_type": rule["action_type"],
-                    "action_label": rule["action_label"],
-                    "target_tab": rule["target_tab"],
-                }
-            )
-
-    ctx_diag = _build_context_symptom_diagnosis(raw, report) if isinstance(report, dict) and report else None
-
-    return {
-        "ok": True,
-        "matched": len(matches) > 0 or ctx_diag is not None,
-        "context_diagnosis": ctx_diag,
-        "matches": matches,
-        "fallback_hint": (
-            ""
-            if (matches or ctx_diag)
-            else "暂未命中常见报错关键词，建议点击「开始一键体检」或把这段描述贴进第 4 页「AI 大白话问诊室」。"
-        ),
-    }
-
-
 def preview_ai_payload(report: dict[str, Any], user_question: str = "") -> dict[str, Any]:
     """返回即将发给外部 AI 接口的精确脱敏报文，保障用户知情同意。"""
     clean_report = sanitize_payload(report)
@@ -1388,6 +1070,34 @@ def preview_ai_payload(report: dict[str, Any], user_question: str = "") -> dict[
     }
 
 
+def _extended_layer_facts(report: dict[str, Any]) -> dict[str, str]:
+    """提取 T04/T06/T09/T10 扩展诊断层与健康分的紧凑只读摘要（容错缺省字段）。"""
+    layers = report.get("layers") if isinstance(report.get("layers"), dict) else {}
+    hs = report.get("health_score") if isinstance(report.get("health_score"), dict) else {}
+    score_txt = f"{hs['score']}/100 ({hs.get('grade', '-')})" if isinstance(hs.get("score"), (int, float)) else ""
+    dev_env = layers.get("dev_env_audit") if isinstance(layers.get("dev_env_audit"), dict) else {}
+    ent = layers.get("enterprise_net") if isinstance(layers.get("enterprise_net"), dict) else {}
+    uwp_fw = ent.get("uwp_firewall") if isinstance(ent.get("uwp_firewall"), dict) else {}
+    fw = (layers.get("windows_firewall") if isinstance(layers.get("windows_firewall"), dict) else None) or (uwp_fw.get("firewall") if isinstance(uwp_fw.get("firewall"), dict) else {})
+    uwp = layers.get("uwp_loopback") if isinstance(layers.get("uwp_loopback"), dict) else {}
+    adv = layers.get("advanced_udp_mtu") if isinstance(layers.get("advanced_udp_mtu"), dict) else {}
+    dev_cnt = len(dev_env.get("findings") or [])
+    dev_txt = (f"{dev_cnt}项异常 ({dev_env.get('summary') or ''})" if dev_cnt else "正常") if (dev_env.get("checked_tools") or dev_env.get("has_issues") or dev_cnt) else ""
+    ent_parts = [
+        *(["企业CA=" + ",".join((ent.get("ca_conflict") or {}).get("enterprise_vendors") or [])] if (ent.get("ca_conflict") or {}).get("enterprise_vendors") else []),
+        *(["VPN=" + ",".join((ent.get("vpn_tunnels") or {}).get("active_vpn_families") or [])] if (ent.get("vpn_tunnels") or {}).get("active_vpn_families") else []),
+        *(["防火墙阻断"] if fw.get("has_blocking_risk") else []),
+        *(["UWP回环受阻"] if uwp_fw.get("uwp_loopback_blocked") else ([f"UWP豁免={uwp.get('exempt_count', 0)}"] if uwp.get("checked") and uwp.get("ok") else [])),
+        *(["认证门户"] if (ent.get("portal_bypass") or {}).get("detected") else []),
+    ]
+    return {
+        "score_txt": score_txt,
+        "dev_txt": dev_txt,
+        "ent_txt": " · ".join(ent_parts),
+        "adv_txt": str(adv.get("summary") or "").strip(),
+    }
+
+
 def format_plain_share_card(report: dict[str, Any]) -> str:
     """将脱敏后的体检报告浓缩为适合发微信/QQ/工单群的纯文本求助卡。"""
     report = sanitize_payload(report)
@@ -1396,6 +1106,7 @@ def format_plain_share_card(report: dict[str, Any]) -> str:
     clients = report.get("clients", {})
     issues = report.get("issues", [])
     endpoints = report.get("endpoints", [])
+    ext = _extended_layer_facts(report)
 
     proxy_state = (
         f"开启 ({w.get('proxy_server')}, 端口{'存活' if w.get('port_alive') else '已死!'})"
@@ -1407,12 +1118,18 @@ def format_plain_share_card(report: dict[str, Any]) -> str:
         for e in endpoints
         if not (e.get("direct", {}).get("ok") or (e.get("proxy") or {}).get("ok")) or not e.get("route_matches_expectation")
     ]
+    score_suffix = f" | 健康分：{ext['score_txt']}" if ext["score_txt"] else ""
+    extra_env = " | ".join(x for x in (
+        f"工具链:{ext['dev_txt']}" if ext["dev_txt"] and "正常" not in ext["dev_txt"] else "",
+        ext["ent_txt"],
+        ext["adv_txt"] if ("阻断" in ext["adv_txt"] or "黑洞" in ext["adv_txt"] or "不支持" in ext["adv_txt"]) else "",
+    ) if x)
     lines = [
         f"【NetCompass 网络体检求助卡】({str(report.get('checked_at', ''))[:19].replace('T', ' ')})",
-        f"1) 总体结论：{report.get('overall_label', '--')}",
+        f"1) 总体结论：{report.get('overall_label', '--')}{score_suffix}",
         f"2) 系统代理：{proxy_state} | 后台WinHTTP：{'开启' if layers.get('winhttp', {}).get('enabled') else '直连'}",
         f"3) 环境变量：{len(layers.get('env_proxies', {}).get('vars', {}))}项 (死端口{len(layers.get('env_proxies', {}).get('dead_vars', []))}项) | TUN网卡：{layers.get('tun_adapters', {}).get('active_count', 0)}个 | Hosts冲突：{len(layers.get('hosts', {}).get('conflicts', []))}条",
-        f"4) 检测到代理软件：{', '.join(clients.get('active_processes', [])) or '无'}",
+        f"4) 检测到代理软件：{', '.join(clients.get('active_processes', [])) or '无'}" + (f" | 扩展环境：{extra_env}" if extra_env else ""),
         f"5) 异常端点：{', '.join(bad_eps[:5]) or '全部正常'}",
     ]
     if issues:
@@ -1435,17 +1152,26 @@ def format_github_issue_markdown(report: dict[str, Any]) -> str:
     issues = safe.get("issues") or []
     eps = safe.get("endpoints") or []
 
+    ext = _extended_layer_facts(safe)
     md: list[str] = [
         f"### NetCompass 匿名诊断摘要 (`{str(safe.get('checked_at', ''))[:19]}`)",
         "",
-        f"- **结论**: `{safe.get('overall_status', 'unknown')}` — {safe.get('overall_label', '--')}",
+        f"- **结论**: `{safe.get('overall_status', 'unknown')}` — {safe.get('overall_label', '--')}" + (f" · **健康分 `{ext['score_txt']}`**" if ext["score_txt"] else ""),
         f"- **WinINet**: Enable=`{w.get('proxy_enable')}`, Server=`{w.get('proxy_server') or 'none'}`, PortAlive=`{w.get('port_alive')}`, WPAD=`{w.get('auto_detect')}`",
         f"- **Layer 0 物理网关/DNS**: Gateway=`{len(net_base.get('default_gateways') or [])}` · DNS=`{', '.join(net_base.get('dns_servers') or []) or 'none'}` · IPv6_GW=`{net_base.get('has_ipv6_gateway')}`",
         f"- **客户端**: {', '.join((safe.get('clients') or {}).get('active_processes') or []) or '未检测到后台代理软件'}",
     ]
+    ext_items = [x for x in (f"DevToolchain={ext['dev_txt']}" if ext["dev_txt"] else "", ext["ent_txt"], f"UDP/MTU={ext['adv_txt']}" if ext["adv_txt"] else "") if x]
+    if ext_items:
+        md.append(f"- **扩展环境诊断**: {' | '.join(ext_items)}")
     if causal.get("has_root_cause") and causal.get("root_cause"):
         rc = causal["root_cause"]
-        md.append(f"- **🎯 因果主根因**: `[{rc.get('code')}]` ({rc.get('layer')}) — {rc.get('explanation')}")
+        conf_suffix = f" *(置信度: `{rc.get('confidence')}` / `{rc.get('score', '--')}`分)*" if rc.get("confidence") else ""
+        md.append(f"- **🎯 因果主根因**: `[{rc.get('code')}]` ({rc.get('layer')}) — {rc.get('explanation')}{conf_suffix}")
+        extra_rc = [r for r in (causal.get("root_causes") or []) if not r.get("is_primary")]
+        if extra_rc:
+            peers = "；".join(f"`[{r.get('code')}]` ({r.get('confidence')}/{r.get('score')}分)" for r in extra_rc[:4])
+            md.append(f"- **🔀 并发独立根因**: {peers}")
     md.append("")
     if issues:
         md.append("#### 检测到的异常")
@@ -1501,7 +1227,8 @@ def _plain_endpoint_line(ep: dict[str, Any]) -> str:
 
 
 def build_plain_export_summary(report: dict[str, Any]) -> dict[str, Any]:
-    """生成置顶在导出体检单最上方的大白话精简版总结（零专业黑话）。"""
+    """生成置顶在导出体检单最上方的大白话精简版总结（零专业黑话，强制脱敏）。"""
+    report = sanitize_payload(report)
     w = report.get("wininet", {})
     clients = report.get("clients", {}).get("active_processes", [])
     issues = report.get("issues", [])
@@ -1531,9 +1258,9 @@ def build_plain_export_summary(report: dict[str, Any]) -> dict[str, Any]:
     for step in auto_plan:
         next_steps.append(f"[可点网页“一键自动解决”自动修好] {step['label']}")
 
-    codes = {i.get("code") for i in issues}
-    if "TUN_AND_SYSPROXY_BOTH_ACTIVE" in codes:
-        next_steps.append("[需手动操作] 打开代理软件，把“系统代理”和“虚拟网卡(TUN)”关掉其中一个，不要同时开。")
+    codes = {str(i.get("code") or "") for i in issues}
+    for note in _collect_manual_notes(codes - {"CLIENT_CONFIG_DRIFT", "STALE_FAKE_IP_DNS"}):
+        next_steps.append(f"[需手动处理] {note}")
     if "CLIENT_CONFIG_DRIFT" in codes:
         next_steps.append("[提示] 如果之后重启了代理软件，记得回工具再点一次“一键自动解决”。")
     if "STALE_FAKE_IP_DNS" in codes:
@@ -1581,6 +1308,9 @@ def format_dual_export_report(report: dict[str, Any]) -> str:
     lines.append("【接下来怎么处理】")
     lines.extend(f"  - {s}" for s in plain["next_steps"])
 
+    ext = _extended_layer_facts(report)
+    nb_layer = layers.get("network_base") if isinstance(layers.get("network_base"), dict) else {}
+    ext_parts = [x for x in (f"Dev={ext['dev_txt']}" if ext["dev_txt"] else "", ext["ent_txt"], f"UDP/MTU={ext['adv_txt']}" if ext["adv_txt"] else "") if x]
     lines.extend([
         "",
         "",
@@ -1612,6 +1342,11 @@ def format_dual_export_report(report: dict[str, Any]) -> str:
         (
             f"  - Layer 5 (Hosts): conflicts={len(layers.get('hosts', {}).get('conflicts', []))}"
         ),
+        *(
+            [f"  - Layer 0 (Gateway/DNS): gateways={len(nb_layer.get('default_gateways') or [])}, dns={', '.join(nb_layer.get('dns_servers') or []) or 'none'}, ipv6_gw={nb_layer.get('has_ipv6_gateway')}"]
+            if nb_layer.get("ok") else []
+        ),
+        *([f"  - Extended (Dev/Ent/UDP): {' | '.join(ext_parts)}"] if ext_parts else []),
         "",
         "[2. 端点探测详情]",
     ])

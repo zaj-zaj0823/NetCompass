@@ -140,6 +140,11 @@ export function plainIssueCopy(issue) {
       action: "去第 3 页点「清理失效的残留代理开关」",
       tab: "repair",
     },
+    EMPTY_PROXY_SERVER: {
+      title: "系统代理开关已开启但代理地址为空（会导致应用连网异常）",
+      action: "去第 3 页点「清理失效的残留代理开关」",
+      tab: "repair",
+    },
     ORPHAN_PAC: {
       title: "系统残留了已失效的 PAC 自动代理脚本地址（会导致断网/卡死）",
       action: "去第 3 页点「清理失效的残留代理开关」",
@@ -170,6 +175,16 @@ export function plainIssueCopy(issue) {
       action: "去第 3 页一键清理 Git/npm 死代理",
       tab: "repair",
     },
+    DEV_ENV_PROXY_CONFLICT: {
+      title: "uv / pip / conda / cargo / go / Gradle / Maven 配置里残留了死代理端口",
+      action: "按只读审计命令备份并清理对应工具代理配置",
+      tab: "ai",
+    },
+    DEV_ENV_MIRROR_CERT_CONFLICT: {
+      title: "开发工具镜像源冲突/已废弃或独立证书路径失效",
+      action: "查看只读审计提示并统一镜像或修复证书路径",
+      tab: "ai",
+    },
     WATT_TOOLKIT_CONFLICT: {
       title: "Watt Toolkit (Steam++) 与其它代理软件同时运行，443 端口容易打架",
       action: "查看冲突处理建议",
@@ -189,6 +204,26 @@ export function plainIssueCopy(issue) {
       title: "命令行 TLS/CA 证书环境变量指向失效路径（Git/pip/Node 易报 SSL 错）",
       action: "去第 3 页一键清理失效证书变量",
       tab: "repair",
+    },
+    ENTERPRISE_CA_CONFLICT: {
+      title: "企业 SSL 审查根证书或代理 CA 环境变量存在覆盖/混用冲突",
+      action: "查看合并根证书与绕行建议",
+      tab: "ai",
+    },
+    VPN_TUNNEL_SPLIT_CONFLICT: {
+      title: "多网卡 VPN 隧道与代理通道存在分流或路由优先级冲突",
+      action: "查看 VPN 分流与内网白名单建议",
+      tab: "ai",
+    },
+    WINDOWS_FIREWALL_BLOCK_RISK: {
+      title: "Windows 防火墙配置档设置了阻止出站或始终阻止入站",
+      action: "检查高级安全防火墙出站与入站默认策略",
+      tab: "ai",
+    },
+    UWP_LOOPBACK_BLOCKED: {
+      title: "Microsoft Store / Xbox 等 UWP 应用缺少本机代理回环豁免",
+      action: "在代理客户端执行 UWP 回环解锁或开启 TUN 模式",
+      tab: "ai",
     },
     MISSING_BYPASS: {
       title: "部分国内网站/游戏接口目前“绕远路”走了代理",
@@ -233,6 +268,16 @@ export function plainIssueCopy(issue) {
     IPV6_BLACKHOLE_RISK: {
       title: "检测到 IPv6 黑洞风险（有 IPv6 解析但无 IPv6 网关，易卡顿 3~5 秒）",
       action: "查看 IPv6 优化建议",
+      tab: "ai",
+    },
+    MTU_BLACKHOLE_RISK: {
+      title: "检测到路径 MTU 黑洞或虚拟网卡 MTU 过高（易引发游戏/语音大包卡死掉线）",
+      action: "查看 TUN/VPN MTU 调优建议",
+      tab: "ai",
+    },
+    UDP_QUIC_BLOCKED: {
+      title: "检测到 UDP / QUIC 语音或游戏实时通道受阻（HTTP 系统代理不转发 UDP）",
+      action: "开启代理客户端 TUN 或 UDP 转发后复测",
       tab: "ai",
     },
     PROXY_NODE_UNREACHABLE: {
@@ -434,18 +479,31 @@ export function renderKpiWininet(w, wh) {
   }
 }
 
-export function renderKpiEnv(ev, dev, ca) {
+export function renderKpiEnv(ev, dev, ca, devEnv = null, entCa = null) {
   if (!ev) return;
   const evCount = Object.keys(ev.vars || {}).length;
   const deadDev = (dev && dev.dead_entries && dev.dead_entries.length) || 0;
   const brokenCa = (ca && ca.broken_ca_vars && ca.broken_ca_vars.length) || 0;
+  const devEnvDead = (devEnv && devEnv.dead_proxies && devEnv.dead_proxies.length) || 0;
+  const devEnvConf = ((devEnv && devEnv.mirror_conflicts && devEnv.mirror_conflicts.length) || 0)
+    + ((devEnv && devEnv.cert_issues && devEnv.cert_issues.length) || 0);
+  const entCaConf = Boolean(entCa && entCa.has_conflict);
+  const hasWarn = Boolean(deadDev || brokenCa || devEnvDead || devEnvConf || entCaConf);
   document.getElementById("kEnv").innerHTML = (ev.dead_vars && ev.dead_vars.length)
     ? '<span class="badge b-bad">发现失效环境变量</span>'
-    : (deadDev || brokenCa ? '<span class="badge b-warn">开发工具配置有风险</span>' : (evCount ? '<span class="badge b-ok">开发工具代理正常</span>' : '<span class="badge b-mono">跟随系统默认</span>'));
+    : (hasWarn ? '<span class="badge b-warn">开发工具/证书有风险</span>' : (evCount ? '<span class="badge b-ok">开发工具代理正常</span>' : '<span class="badge b-mono">跟随系统默认</span>'));
   document.getElementById("kEnvSub").textContent = (ev.dead_vars && ev.dead_vars.length)
     ? "git / pip 可能会报连接失败"
-    : (brokenCa ? "证书环境变量路径已失效" : (deadDev ? `Git/npm 残留 ${deadDev} 项死代理` : (evCount ? `已配置 ${evCount} 个命令行代理变量` : "没有残留的命令行死端口")));
-  document.getElementById("tEnv").textContent = `Env=${Object.keys(ev.vars || {}).join(", ") || "none"} | DevDead=${deadDev} | CA_Broken=${brokenCa}`;
+    : (entCaConf
+      ? "企业/代理 CA 证书变量存在覆盖冲突"
+      : (brokenCa
+        ? "证书环境变量路径已失效"
+        : (devEnvDead
+          ? `uv/pip/cargo/go 等残留 ${devEnvDead} 项死代理`
+          : (deadDev
+            ? `Git/npm 残留 ${deadDev} 项死代理`
+            : (devEnvConf ? `开发工具镜像或证书异常 ${devEnvConf} 项` : (evCount ? `已配置 ${evCount} 个命令行代理变量` : "没有残留的命令行死端口"))))));
+  document.getElementById("tEnv").textContent = `Env=${Object.keys(ev.vars || {}).join(", ") || "none"} | DevDead=${deadDev + devEnvDead} | CA=${brokenCa + (entCaConf ? 1 : 0)}`;
 }
 
 export function renderKpiRuntime(tun, hosts, clients) {
@@ -635,6 +693,8 @@ export function renderSystemDetailInspector(d) {
   const gwTxt = gwItems.length ? gwItems.join(" · ") : "无";
   const ipv6Txt = nb.ok ? (nb.has_ipv6_gateway ? "已配置默认 IPv6 网关" : "无 IPv6 默认网关") : "未读取";
   const dnsTxt = (nb.dns_servers && nb.dns_servers.length) ? nb.dns_servers.join(", ") : "默认";
+  const adv = (d.layers && d.layers.advanced_udp_mtu) || {};
+  const advTxt = adv.summary ? `<div class="muted">UDP / MTU 探测：${escapeHtml(adv.summary)}</div>` : "";
   const wpadTxt = w.auto_detect ? "开启（建议关闭消除首连卡顿）" : "已关闭";
   const pacTxt = w.auto_config_url || "未配置";
 
@@ -656,6 +716,28 @@ export function renderSystemDetailInspector(d) {
     ? `<div class="sys-detail-box" style="margin-top:8px;"><strong>⚠️ Hosts 关联映射 (${hostLines.length} 条)</strong><div class="code-box" style="margin-top:4px; max-height:95px;">${escapeHtml(hostLines.join("\n"))}</div></div>`
     : "";
 
+  const devEnv = (d.layers && d.layers.dev_env_audit) || {};
+  const ent = (d.layers && d.layers.enterprise_net) || {};
+  const vpn = ent.vpn_tunnels || {};
+  const entCa = ent.ca_conflict || {};
+  const uwpFw = ent.uwp_firewall || {};
+  const fw = (d.layers && d.layers.windows_firewall) || uwpFw.firewall || {};
+  const devFindings = (devEnv.findings || []).slice(0, 4).map(f => `${f.title || ""}${f.config_path ? ` (${f.config_path})` : ""}`).filter(Boolean);
+  const devCmds = (devEnv.cleanup_commands || []).slice(0, 3);
+  const devEnvHtml = (devEnv.has_issues || devFindings.length)
+    ? `<div class="sys-detail-box" style="margin-top:8px;"><strong>🛠️ 开发工具链只读审计（${escapeHtml(devEnv.summary || "发现待处理项")}）</strong><div class="muted" style="margin-top:4px;">${devFindings.map(x => `<div>• ${escapeHtml(x)}</div>`).join("")}</div>${devCmds.map(cmd => `<div style="display:flex;align-items:center;gap:6px;margin-top:4px;"><code style="flex:1;overflow:auto;">${escapeHtml(cmd)}</code><button type="button" class="small secondary" data-act="copy-raw-arg" data-arg="${escapeHtml(cmd)}">📋 复制</button></div>`).join("")}</div>`
+    : "";
+  const entLines = [
+    (vpn.active_vpn_families && vpn.active_vpn_families.length) ? `活跃 VPN/组网隧道：${vpn.active_vpn_families.join("、")}` : "",
+    (entCa.has_conflict && entCa.enterprise_vendors && entCa.enterprise_vendors.length) ? `企业/代理 CA 环境：${entCa.enterprise_vendors.join("、")}` : "",
+    fw.has_blocking_risk ? `防火墙风险配置档：${[...(fw.outbound_blocked_profiles || []), ...(fw.inbound_block_all_profiles || [])].join("、") || "已启用严格阻断"}` : "",
+    uwpFw.uwp_loopback_blocked ? `UWP 回环受阻（缺失：${(uwpFw.missing_core_uwp || []).slice(0, 3).join(", ") || "Store/Xbox"}）` : "",
+  ].filter(Boolean);
+  const uwpCmds = (uwpFw.copyable_commands || []).slice(0, 2);
+  const entHtml = (entLines.length || uwpCmds.length)
+    ? `<div class="sys-detail-box" style="margin-top:8px;"><strong>🏢 企业网络 / VPN / 防火墙与 UWP 回环</strong><div class="muted" style="margin-top:4px;">${entLines.map(x => `<div>• ${escapeHtml(x)}</div>`).join("")}</div>${uwpCmds.map(cmd => `<div style="display:flex;align-items:center;gap:6px;margin-top:4px;"><code style="flex:1;overflow:auto;">${escapeHtml(cmd)}</code><button type="button" class="small secondary" data-act="copy-raw-arg" data-arg="${escapeHtml(cmd)}">📋 复制</button></div>`).join("")}</div>`
+    : "";
+
   body.innerHTML = `
     <div class="sys-detail-grid">
       <div class="sys-detail-box">
@@ -664,6 +746,7 @@ export function renderSystemDetailInspector(d) {
         <div class="muted">默认网关：${escapeHtml(gwTxt)}</div>
         <div class="muted">IPv6 出口：${escapeHtml(ipv6Txt)}</div>
         <div class="muted">系统 DNS：${escapeHtml(dnsTxt)}</div>
+        ${advTxt}
       </div>
       <div class="sys-detail-box">
         <strong>Layer 1 · WinINet 代理明细</strong>
@@ -678,6 +761,8 @@ export function renderSystemDetailInspector(d) {
       <div class="override-tags">${tagsHtml}</div>
       ${missingHtml}
     </div>
+    ${devEnvHtml}
+    ${entHtml}
     ${hostsHtml}
   `;
 }
@@ -910,7 +995,7 @@ export async function renderCompletedDiagnostics(d, streamed = false) {
   if (embedNavBadge) embedNavBadge.innerHTML = badgeHtml;
 
   renderKpiWininet(d.wininet, d.layers && d.layers.winhttp);
-  renderKpiEnv(d.layers && d.layers.env_proxies, d.layers && d.layers.dev_tool_proxies, d.layers && d.layers.ca_env);
+  renderKpiEnv(d.layers && d.layers.env_proxies, d.layers && d.layers.dev_tool_proxies, d.layers && d.layers.ca_env, d.layers && d.layers.dev_env_audit, d.layers && d.layers.enterprise_net && d.layers.enterprise_net.ca_conflict);
   renderKpiRuntime(d.layers && d.layers.tun_adapters, d.layers && d.layers.hosts, d.clients);
 
   const ibox = document.getElementById("issuesBox");
@@ -921,11 +1006,19 @@ export async function renderCompletedDiagnostics(d, streamed = false) {
     const issueIndexByCode = new Map();
     d.issues.forEach((it, i) => issueIndexByCode.set(`${it.code}:${it.title}`, i));
     const causal = d.causal;
-    if (causal && causal.has_root_cause && causal.root_cause && causal.cascading_symptoms && causal.cascading_symptoms.length) {
+    const hasCasc = Boolean(causal && causal.cascading_symptoms && causal.cascading_symptoms.length);
+    const hasConcurrent = Boolean(causal && causal.root_causes && causal.root_causes.length > 1);
+    if (causal && causal.has_root_cause && causal.root_cause && (hasCasc || hasConcurrent)) {
       const rc = causal.root_cause;
       const rootIdx = issueIndexByCode.get(`${rc.code}:${rc.title}`) ?? 0;
       const rootIssueObj = d.issues[rootIdx] || d.issues[0];
-      const cascHtml = causal.cascading_symptoms.map(ci => {
+      const confMap = { high: "高", medium: "中", low: "低" };
+      const confTag = rc.confidence ? ` · 置信度${confMap[rc.confidence] || rc.confidence}(${rc.score ?? "--"}分)` : "";
+      const peers = hasConcurrent ? causal.root_causes.filter(r => !r.is_primary) : [];
+      const peerLine = peers.length
+        ? `<div class="muted" style="margin-top:4px;">并发独立根因 (${peers.length})：${peers.slice(0, 3).map(r => `${escapeHtml(r.title || r.code)}(${escapeHtml(String(r.score ?? "--"))}分)`).join(" · ")}</div>`
+        : "";
+      const cascHtml = (causal.cascading_symptoms || []).map(ci => {
         const ciIdx = issueIndexByCode.get(`${ci.code}:${ci.title}`) ?? 0;
         return renderIssueItemHtml(ci, ciIdx, pacPrev);
       }).join("");
@@ -933,19 +1026,23 @@ export async function renderCompletedDiagnostics(d, streamed = false) {
         const iiIdx = issueIndexByCode.get(`${ii.code}:${ii.title}`) ?? 0;
         return renderIssueItemHtml(ii, iiIdx, pacPrev);
       }).join("");
+      const cascBlock = hasCasc
+        ? `<details class="url-guide-box" style="margin-top:10px; margin-bottom:4px;">
+          <summary>已自动折叠 ${causal.cascading_symptoms.length} 条连带衍生告警（主根因修好后通常会一起恢复）</summary>
+          <div style="margin-top:6px;">${cascHtml}</div>
+        </details>`
+        : "";
       ibox.innerHTML = `
         <div class="issue-item ${rc.severity === "critical" ? "critical" : ""}" style="border-width:1.5px; border-left-width:4px;">
           <div style="min-width:0; flex:1;">
-            <span class="badge ${rc.severity === "critical" ? "b-bad" : "b-warn"}" style="margin-bottom:4px;">🎯 主根因收敛 · ${escapeHtml(rc.layer)}</span>
+            <span class="badge ${rc.severity === "critical" ? "b-bad" : "b-warn"}" style="margin-bottom:4px;">🎯 主根因收敛 · ${escapeHtml(rc.layer)}${escapeHtml(confTag)}</span>
             <div><strong>${escapeHtml(plainIssueCopy(rootIssueObj).title)}</strong></div>
             <div class="muted" style="margin-top:3px;">${escapeHtml(rc.explanation)} ${escapeHtml(rc.why_cascading)}</div>
+            ${peerLine}
           </div>
           <button type="button" class="small" data-act="go-repair" data-arg="${escapeHtml(rc.code)}">优先处理此根因 →</button>
         </div>
-        <details class="url-guide-box" style="margin-top:10px; margin-bottom:4px;">
-          <summary>已自动折叠 ${causal.cascading_symptoms.length} 条连带衍生告警（主根因修好后通常会一起恢复）</summary>
-          <div style="margin-top:6px;">${cascHtml}</div>
-        </details>
+        ${cascBlock}
         ${indHtml}
       `;
     } else {
@@ -1146,7 +1243,7 @@ export async function runScan(deep = false) {
         if (!p) return;
         renderScanningTopology(2);
         setTopoStageBadge("步骤 2/4 · 环境变量/开发工具已检", "b-mono");
-        renderKpiEnv(p.env_proxies, p.dev_tool_proxies, p.ca_env);
+        renderKpiEnv(p.env_proxies, p.dev_tool_proxies, p.ca_env, p.dev_env_audit);
       });
 
       es.addEventListener("proxy_runtime", ev => {
@@ -1254,6 +1351,13 @@ export function renderTopology(d, opts = {}) {
   const winhttpOrphan = Boolean(layers.winhttp && layers.winhttp.orphan);
   const devDead = (layers.dev_tool_proxies && layers.dev_tool_proxies.dead_entries && layers.dev_tool_proxies.dead_entries.length) || 0;
   const caBroken = (layers.ca_env && layers.ca_env.broken_ca_vars && layers.ca_env.broken_ca_vars.length) || 0;
+  const devEnvIssues = Boolean(layers.dev_env_audit && layers.dev_env_audit.has_issues);
+  const ent = layers.enterprise_net || {};
+  const captivePortal = Boolean(layers.network_base && layers.network_base.captive_portal && layers.network_base.captive_portal.detected);
+  const fwBlocked = Boolean((layers.windows_firewall && layers.windows_firewall.has_blocking_risk) || (ent.uwp_firewall && ent.uwp_firewall.firewall && ent.uwp_firewall.firewall.has_blocking_risk));
+  const uwpBlocked = Boolean(ent.uwp_firewall && ent.uwp_firewall.uwp_loopback_blocked);
+  const vpnConf = Boolean(ent.vpn_tunnels && ent.vpn_tunnels.has_conflict);
+  const entCaConf = Boolean(ent.ca_conflict && ent.ca_conflict.has_conflict);
   const tunActive = (layers.tun_adapters && layers.tun_adapters.active_count) || 0;
   const hostsConf = (layers.hosts && layers.hosts.conflicts && layers.hosts.conflicts.length) || 0;
 
@@ -1266,8 +1370,8 @@ export function renderTopology(d, opts = {}) {
   const titleFill = cs.getPropertyValue("--svg-title").trim() || "#101216";
   const subFill = cs.getPropertyValue("--svg-sub").trim() || "#525763";
   const cApp = colOk;
-  const gateCrit = Boolean(w.orphan_proxy || w.orphan_pac || winhttpOrphan || envDead > 0);
-  const gateWarn = Boolean(hostsConf > 0 || devDead > 0 || caBroken > 0 || (w.proxy_enable && w.port_alive && tunActive > 0));
+  const gateCrit = Boolean(w.orphan_proxy || w.orphan_pac || winhttpOrphan || envDead > 0 || captivePortal);
+  const gateWarn = Boolean(hostsConf > 0 || devDead > 0 || caBroken > 0 || devEnvIssues || fwBlocked || uwpBlocked || vpnConf || entCaConf || (w.proxy_enable && w.port_alive && tunActive > 0));
   const cGate = gateCrit ? colBad : (gateWarn ? colWarn : colOk);
   const cProxy = w.proxy_enable ? (w.port_alive ? colOk : colBad) : (w.orphan_pac ? colBad : colNeutral);
 
@@ -1281,17 +1385,23 @@ export function renderTopology(d, opts = {}) {
   }
   const cTarget = badEndCnt > 0 ? colBad : (warnEndCnt > 0 ? colWarn : colOk);
 
-  const gateSub = w.orphan_proxy
-    ? "开关残留 (断网源)"
-    : (w.orphan_pac
-      ? "失效 PAC 脚本!"
-      : (winhttpOrphan
-        ? "WinHTTP 死代理!"
-        : (envDead > 0
-          ? "环境变量死端口!"
-          : (devDead > 0 || caBroken > 0
-            ? "开发工具/证书异常"
-            : (tunActive > 0 ? "TUN 虚拟网卡激活" : "WinINet / 环境变量正常")))));
+  const gateSub = captivePortal
+    ? "认证门户未登录!"
+    : (w.orphan_proxy
+      ? "开关残留 (断网源)"
+      : (w.orphan_pac
+        ? "失效 PAC 脚本!"
+        : (winhttpOrphan
+          ? "WinHTTP 死代理!"
+          : (envDead > 0
+            ? "环境变量死端口!"
+            : (fwBlocked || uwpBlocked
+              ? "防火墙/UWP 回环受限"
+              : (vpnConf
+                ? "多 VPN 隧道冲突"
+                : (devDead > 0 || caBroken > 0 || devEnvIssues || entCaConf
+                  ? "开发工具/证书异常"
+                  : (tunActive > 0 ? "TUN 虚拟网卡激活" : "WinINet / 环境变量正常"))))))));
   const proxySub = w.proxy_enable
     ? (w.port_alive ? `${w.proxy_server} 存活` : `${w.proxy_server} 已关闭!`)
     : (w.orphan_pac ? "PAC 指向死端口!" : "未开代理 (直连)");
