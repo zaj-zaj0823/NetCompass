@@ -227,7 +227,7 @@ def format_markdown_report(report: dict[str, Any], *, quiet: bool = False, lang:
                 md.append(f"   - {'Suggestion' if en else '建议'}: {sug}")
         md.append("")
     else:
-        md.append(f"### {'Issues Detected\n- No configuration issues or conflicts found.' if en else '检测到的问题\n- 未发现配置异常或冲突。'}\n")
+        md.append("### Issues Detected\n- No configuration issues or conflicts found.\n" if en else "### 检测到的问题\n- 未发现配置异常或冲突。\n")
 
     if eps:
         tbl_hdr = "| App | Category | Expected | Actual | Match | Direct | Proxy |" if en else "| 应用 | 类别 | 期望 | 实际 | 匹配 | 直连 | 代理 |"

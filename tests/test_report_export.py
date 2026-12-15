@@ -541,6 +541,25 @@ class TestReportExport(unittest.TestCase):
         if len(home_name) >= 2:
             self.assertNotIn(f"Users\\{home_name}", dual_txt)
 
+    def test_python311_fstring_ast_compatibility_across_repo(self) -> None:
+        """守卫全仓源码禁用 PEP 701（Python 3.12+ 专属）f-string 表达式反斜杠与同引号嵌套。"""
+        import ast
+
+        for py_path in sorted(IMPL_DIR.rglob("*.py")):
+            if any(part in {"__pycache__", ".git", "backups", "data"} for part in py_path.parts):
+                continue
+            src = py_path.read_text(encoding="utf-8")
+            tree = ast.parse(src, filename=str(py_path))
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.JoinedStr):
+                    continue
+                seg = ast.get_source_segment(src, node) or ""
+                for val in node.values:
+                    if not isinstance(val, ast.FormattedValue):
+                        continue
+                    esrc = ast.get_source_segment(src, val) or ""
+                    self.assertNotIn("\\", esrc, f"{py_path.name}:{val.lineno} f-string expr contains backslash: {seg}")
+
 
 if __name__ == "__main__":
     unittest.main()
