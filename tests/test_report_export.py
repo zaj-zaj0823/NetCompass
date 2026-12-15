@@ -550,6 +550,8 @@ class TestReportExport(unittest.TestCase):
                 continue
             src = py_path.read_text(encoding="utf-8")
             tree = ast.parse(src, filename=str(py_path))
+            if sys.version_info < (3, 12):
+                continue  # Python 3.11 本身在 ast.parse 阶段已拦截 PEP 701 写法，无需受其 FormattedValue 源码跨度偏移误伤
             for node in ast.walk(tree):
                 if not isinstance(node, ast.JoinedStr):
                     continue
@@ -557,7 +559,7 @@ class TestReportExport(unittest.TestCase):
                 for val in node.values:
                     if not isinstance(val, ast.FormattedValue):
                         continue
-                    esrc = ast.get_source_segment(src, val) or ""
+                    esrc = ast.get_source_segment(src, val.value) or ""
                     self.assertNotIn("\\", esrc, f"{py_path.name}:{val.lineno} f-string expr contains backslash: {seg}")
 
 

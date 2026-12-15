@@ -563,9 +563,22 @@ def make_handler(
                 return False
             return True
 
+        def _drain_small_body(self, max_bytes: int = 65536) -> None:
+            """排空小型未读请求体，避免 Windows 下先回 403 再关连接触发 TCP RST (WinError 10053)。"""
+            try:
+                length = int((self.headers.get("Content-Length") or "0").strip())
+            except ValueError:
+                return
+            if 0 < length <= max_bytes:
+                try:
+                    self.rfile.read(length)
+                except OSError:
+                    pass
+
         def _check_csrf_and_origin(self) -> bool:
             sec_fetch = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
             if sec_fetch and sec_fetch not in ("same-origin", "none"):
+                self._drain_small_body()
                 self._send_json({"error": "拒绝跨站修改请求 (Sec-Fetch-Site)"}, HTTPStatus.FORBIDDEN)
                 return False
 
@@ -576,6 +589,7 @@ def make_handler(
 
             if origin:
                 if origin.lower() == "null":
+                    self._drain_small_body()
                     self._send_json({"error": "拒绝来自隔离沙箱的 Origin: null 请求"}, HTTPStatus.FORBIDDEN)
                     return False
                 try:
@@ -583,9 +597,11 @@ def make_handler(
                     ohost = (po.hostname or "").lower()
                     oport = po.port or (443 if po.scheme == "https" else 80)
                 except ValueError:
+                    self._drain_small_body()
                     self._send_json({"error": "拒绝非法 Origin 请求头"}, HTTPStatus.FORBIDDEN)
                     return False
                 if ohost not in allowed or oport != srv_port:
+                    self._drain_small_body()
                     self._send_json({"error": "拒绝跨源修改请求 (Origin 不匹配)"}, HTTPStatus.FORBIDDEN)
                     return False
 
@@ -595,14 +611,17 @@ def make_handler(
                     rhost = (pr.hostname or "").lower()
                     rport = pr.port or (443 if pr.scheme == "https" else 80)
                 except ValueError:
+                    self._drain_small_body()
                     self._send_json({"error": "拒绝非法 Referer 请求头"}, HTTPStatus.FORBIDDEN)
                     return False
                 if rhost not in allowed or rport != srv_port:
+                    self._drain_small_body()
                     self._send_json({"error": "拒绝跨源修改请求 (Referer 不匹配)"}, HTTPStatus.FORBIDDEN)
                     return False
 
             req_tok = (self.headers.get("X-Wnd-Token") or "").strip()
             if not req_tok or not hmac.compare_digest(req_tok, session_csrf):
+                self._drain_small_body()
                 self._send_json({"error": "安全校验失败：缺少或无效的会话 CSRF 令牌"}, HTTPStatus.FORBIDDEN)
                 return False
             return True
